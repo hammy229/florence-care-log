@@ -8,12 +8,12 @@ from __future__ import annotations
 import logging
 import re
 import time as _time
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import clock, store
 from .db import conn, loads, tx
-from .extract import TZ, _med_times, extract, normalize
+from .extract import TZ, _event_types, _med_times, extract, normalize
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +145,8 @@ def handle_burst(msgs: list[dict]) -> None:
         return
 
     # 1. Is this an answer to something florence just asked?
+    if len(texts) == 1 and answer_doses(texts[0]):
+        return
     if len(texts) == 1 and is_short_answer(texts[0]):
         for pending in store.open_pendings():
             if resolve_with_text(pending, texts[0], ids):
@@ -154,6 +156,12 @@ def handle_burst(msgs: list[dict]) -> None:
             store.say("there's nothing for me to undo.")
         return
 
+    doses = [p for p in store.open_pendings() if p["kind"] == "dose"]
+    if len(texts) > 1 and len(doses) == 1:
+        rest = [t for t in texts if not re.fullmatch(r"\W*(?:yes\W+)?(?:i |we )?(?:gave(?: it| him| her)?|given|took(?: it)?|taken|he had it|she had it)\W*", normalize(t).strip())]
+        if len(rest) < len(texts):
+            _resolve_dose(doses[0], "taken", texts[0])
+            texts = rest
     # 2. Extract and apply.
     recent = store.recent_context(5)
     ops, dropped = extract(texts, now, TZ, recent, return_dropped=True)
@@ -168,11 +176,18 @@ def apply_ops(ops: list[dict], ids: list[int], texts: list[str], photo: bool = F
     follow_up: tuple | None = None  # (question, kind, payload, quick_replies)
     link = None
 
-    for op in sorted(ops, key=lambda o: 0 if o["op"] == "decline" and o.get("urgent") else 1):
+    for op in sorted(ops, key=lambda o: 0 if (o["op"] == "decline" and o.get("urgent")) or o["op"] == "support" else 1):
         kind = op["op"]
         if kind == "decline" and op.get("urgent"):
             store.say("if he's still seizing, or not breathing normally, call 911 now and follow his seizure action plan. "
                       "i'll be here after. text me what happened and i'll log it.")
+        elif kind == "support":
+            store.say("i'm so sorry. that is a lot to carry, and you shouldn't have to carry it alone. "
+                      "if you're thinking about hurting yourself or not being here, please call or text 988 right now "
+                      "(suicide & crisis lifeline, free, 24/7). if you're in danger, call 911. "
+                      "this part stays between us, it's not going on sam's log.")
+        elif kind == "query":
+            lines.append(answer_query(op))
         elif kind == "log":
             e = store.add_entry(op, ids)
             saved.append(e)
@@ -265,6 +280,25 @@ def apply_ops(ops: list[dict], ids: list[int], texts: list[str], photo: bool = F
         q, kind, payload, quick = follow_up
         mid = store.say(q, quick_replies=quick)
         store.add_pending(kind, payload, mid)
+
+
+def answer_query(op: dict) -> str:
+    """'how many seizures this week?' -> counts from the log, never a guess."""
+    now = clock.now()
+    zone = ZoneInfo(TZ)
+    if op["days"] == 1:
+        cut = datetime.combine(now.astimezone(zone).date(), datetime.min.time(), zone)
+    else:
+        cut = now - timedelta(days=op["days"])
+    typ = op["type"]
+    rows = [e for e in store.active_entries(types=(typ,)) if datetime.fromisoformat(e["when"]["start"]) >= cut]
+    n = sum(int(e["details"].get("count") or 1) for e in rows) if typ in ("seizure", "fall") else len(rows)
+    noun = (typ if n == 1 else typ + "s") if typ in ("seizure", "fall", "symptom") else f"{typ} entr{'y' if n == 1 else 'ies'}"
+    out = f"{n} {noun} logged {op['label']}."
+    if rows:
+        latest = max(rows, key=lambda e: e["when"]["start"])
+        out += f" most recent: {describe(latest)}."
+    return out + " that's only what you've told me, so days with no texts aren't counted."
 
 
 def med_follow_up(m: dict) -> tuple | None:
@@ -386,6 +420,42 @@ def resolve_with_text(p: dict, text: str, ids: list[int]) -> bool:
     return False
 
 
+def _slot_med(p: dict) -> str:
+    try:
+        return store.med_history(p["payload"]["slot_key"].split("|")[0])[0]["name"]
+    except (LookupError, IndexError, KeyError):
+        return "the dose"
+
+
+def answer_doses(text: str) -> bool:
+    """Dose answers that the short-answer path can't settle alone: two reminders open at once,
+    or a longer yes like "yes he took it with breakfast"."""
+    t = normalize(text).strip()
+    doses = [p for p in store.open_pendings() if p["kind"] == "dose"]
+    if not doses or len(t.split()) > 8:
+        return False
+    if len(doses) == 1 and is_short_answer(t):
+        return False  # the usual path handles it
+    if any(x in _event_types(t) for x in ("seizure", "fall", "symptom", "mood")):
+        return False
+    yes = bool(RE_YES.match(t)) or bool(re.match(r"^\W*(?:i |we |he |she )?(?:gave|given|took|taken|had)\b", t))
+    no = bool(RE_NO.match(t)) or bool(re.search(r"\b(missed|forgot|didn'?t (?:take|get|give))\b", t))
+    named = [p for p in doses if _slot_med(p).lower() in t]
+    if re.search(r"\b(both|all of them|all|everything)\b", t):
+        named = doses
+    if not (yes or no or named):
+        return False
+    if not named:
+        if len(doses) == 1:
+            named = doses
+        else:
+            store.say(f"which one? {' or '.join(_slot_med(p) for p in doses)}. you can say \"both\".")
+            return True
+    for p in named:
+        _resolve_dose(p, "missed" if no and not yes else "taken", text)
+    return True
+
+
 def _resolve_dose(p: dict, status: str, text: str) -> bool:
     slot = p["payload"]["slot_key"]
     with tx() as c:
@@ -395,9 +465,9 @@ def _resolve_dose(p: dict, status: str, text: str) -> bool:
     if cur.rowcount != 1:
         store.say("i already have that dose marked.")
     elif status == "taken":
-        store.say("marked as given. thank you.")
+        store.say(f"marked {_slot_med(p)} as given. thank you.")
     else:
-        store.say("marked as missed. i'll show it on his one-pager so the doctor sees it. don't double up unless his doctor said to.")
+        store.say(f"marked {_slot_med(p)} as missed. i'll show it on his one-pager so the doctor sees it. don't double up unless his doctor said to.")
     return True
 
 

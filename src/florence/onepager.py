@@ -224,7 +224,7 @@ footer{{margin:26px 36px 0;padding:14px 0 28px;border-top:1px solid var(--rule);
 <h1>{title}</h1>
 <div class="sub">Sam, age 7 · Covers {e(_fmt(a['start']))} to {e(_fmt(a['today']))} · Made from Dana's texts</div>
 <div class="stats">
-<div class="stat"><b>{a['total_sz']}</b>seizures logged</div>
+<div class="stat"><b>{a['total_sz']}</b>seizure{'s' if a['total_sz'] != 1 else ''} logged</div>
 <div class="stat"><b>{a['logged_days']}/{WINDOW_DAYS}</b>days with any log</div>
 <div class="stat"><b>{a['falls']}</b>fall{'s' if a['falls'] != 1 else ''} logged</div>
 </div>
@@ -253,7 +253,7 @@ def build_onepager(visit_date: str | None, doctor: str | None) -> tuple[str, str
                   (pid, clock.iso(clock.now()), visit_date, doctor, page))
     who = f" for the {doctor}" if doctor else ""
     when = f" ({_fmt(visit).lower()})" if visit else ""
-    summary = f"here's sam's one-pager{who}{when}. {a['total_sz']} seizures logged in the last 6 weeks"
+    summary = f"here's sam's one-pager{who}{when}. {a['total_sz']} seizure{'s' if a['total_sz'] != 1 else ''} logged in the last 6 weeks"
     gaps = WINDOW_DAYS - a["logged_days"]
     summary += f", {gaps} day{'s' if gaps != 1 else ''} with no log." if gaps else "."
     if not visit:
