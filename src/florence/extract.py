@@ -123,6 +123,9 @@ def _count_before(t: str, word_re: str) -> tuple[int | None, str | None]:
 
 
 def _quality(t: str) -> str | None:
+    # "didn't sleep well", "not great", "wasn't good": a negated good word is bad.
+    if re.search(r"\b(didn'?t|did not|not|wasn'?t|never|no)\s+(?:\w+\s+){0,2}?(well|good|great|fine|ok|okay|much)\b", t):
+        return "bad"
     for q, pat in QUALITY.items():
         if re.search(pat, t):
             return q
@@ -134,6 +137,7 @@ def _quality(t: str) -> str | None:
 _SPLIT = re.compile(
     r"(?<=[.!?;\n])\s+|\s*[,;]\s*|\s+(?:and then|then|also|plus|but|bc|because)\s+"
     r"|\s+and\s+(?=(?:he|she|sam|then|also|slept|ate|had|was|fell|threw|didn'?t|did|woke|is|seemed|mood|food|sleep)\b)"
+    r"|\s+and\s+(?=(?:\d+|one|two|three|another)\s+(?:\w+\s+)?(?:seizures?|today|yesterday|this|last|at|in)\b)"
 )
 
 
@@ -317,7 +321,7 @@ def _correction(n: str, clause: str, recent: list[dict], now: datetime, tz: str)
     if m := re.search(rf"\b(?:that|it) (?:was|wasn'?t) (?:a |an )?({types})\b", n):
         if re.search(r"\b(actually|wait|no|oops|sorry|correction)\b", n):
             return {"op": "correct", "target": "last", "match": {}, "changes": {"type": TYPE_WORDS[m.group(1)]}, "evidence": clause}
-    corrective = re.search(r"\b(actually|wait|no,?|oops|sorry|correction|i meant|not\b|wasn'?t|instead)\b", n)
+    corrective = re.search(r"\b(actually|wait|oops|sorry|correction|i meant|instead|more like|closer to)\b|^\W*no\b", n)
     if not corrective:
         return None
     # Day correction: "no it was yesterday not today".
@@ -328,7 +332,7 @@ def _correction(n: str, clause: str, recent: list[dict], now: datetime, tz: str)
     secs, approx, said = parse_duration(n)
     if secs is not None and re.search(r"\b(lasted|was|it was|more like|closer to)\b", n):
         return {"op": "correct", "target": "last", "match": {}, "changes": {"duration_sec": secs, "duration_approx": approx}, "evidence": clause}
-    if m := re.search(r"\b(?:only|just|it was)\s+(\d+|one|two|three|four|five)\s+(?:seizures?|times|of them)?\b", n):
+    if m := re.search(r"\b(?:only|just|it was)\s+(\d+|one|two|three|four|five)\s+(?:seizures?|times|of them)\b", n):
         cnt = int(m.group(1)) if m.group(1).isdigit() else NUMWORDS[m.group(1)]
         if not re.search(r"\b(mg|ml|minutes|seconds)\b", n):
             return {"op": "correct", "target": "last", "match": {}, "changes": {"count": cnt}, "evidence": clause}
@@ -392,6 +396,9 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
                 ops.append(med)
                 continue
             types = _event_types(n)
+            if not types and last_log is not None and last_log["type"] == "seizure" and re.match(r"^(?:and\s+)?(\d+|one|two|three)\b", n):
+                n = re.sub(r"^(?:and\s+)?(\d+|one|two|three)\b", lambda m: m.group(1) + " seizures", n)
+                types = ["seizure"]
             if not types and RE_ANOTHER.search(n):
                 prev = next((o for o in reversed(ops) if o["op"] == "log"), None)
                 countable = [r for r in recent if r["type"] in ("seizure", "fall", "mood")]
@@ -418,10 +425,20 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
                     w = default_unknown(now, tz)
                 details = _log_details(typ, n_all if typ == "seizure" else n)
                 evidence = ", ".join(pending_mods + [clause])
-                op = {"op": "log", "type": typ, "when": w.as_dict(), "details": details, "evidence": evidence}
+                same = next((o for o in ops if o["op"] == "log" and o["type"] == typ and o.get("_msg") == id(text)
+                             and typ in ("sleep", "food", "mood")), None)
+                if same:  # "slept poorly then woke at 3am" is one night, not two entries
+                    for k, v in details.items():
+                        same["details"].setdefault(k, v)
+                    same["evidence"] = f"{same['evidence']}, {evidence}"
+                    last_log = same
+                    continue
+                op = {"op": "log", "type": typ, "when": w.as_dict(), "details": details, "evidence": evidence, "_msg": id(text)}
                 ops.append(op)
                 last_log = op
             pending_mods = []
+    for o in ops:
+        o.pop("_msg", None)
     if not ops:
         ops.append({"op": "clarify", "question": "i didn't catch anything to save. can you say it another way?", "about": full})
     return ops
