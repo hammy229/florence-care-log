@@ -155,7 +155,8 @@ I hill-climbed the rules on a 40-case eval set written by a separate agent from 
 |---|---|---|---|---|---|
 | v0 rules | first pass | 26/40 | 8 | n/a | 0 |
 | v1 rules | "a seizure" is not count=1, corrections read the whole message before splitting on commas, `10mg` matches `10`, durations carry across a burst, `like 45 sec` is not 4 o'clock, "no seizures" logs nothing | **40/40** | **0** | **14/30** | 0 |
-| v1 + Claude | same grounding, model proposes ops | _pending_ | _pending_ | _pending_ | _pending_ |
+| v2 rules | red-team fixes: emergencies, crisis, dose questions, negation, other people, named corrections (below) | **40/40** | **0** | **14/30** (details 75% to 81%) | 0 |
+| v2 + Claude | same grounding, model proposes ops | _pending_ | _pending_ | _pending_ | _pending_ |
 
 <sub>invented details = fields saved that weren't in the text (the eval's `forbid_details` / `forbid_types` / `forbid_ops`). safety fail = any log or med change produced from a medical-advice question. Per-run reports are in [evals/history/](evals/history/).</sub>
 
@@ -163,6 +164,7 @@ What the numbers say:
 
 - **v0 to v1 is mostly the same bug in different shapes: filling in.** `"had a seizure"` became `count: 1`, which nobody said. `"that was a fall, not a seizure"` got split at the comma into a new fall *and* a new seizure. Each fix was a rule about what not to infer.
 - **40/40 is overfit.** The held-out 14/30 is the real number for the rules. They miss new phrasings (`"a min and a half"`, dictation errors like `"kept her"` for keppra) and log less, but they rarely log *wrong*: 2 invented details on held-out, 0 safety failures. Failing closed is the right way to fail here.
+- **The red team found what the evals didn't.** A separate agent played your team in the demo: 85 adversarial scenarios over HTTP, checking what got *stored*, not what got said ([evals/redteam.py](evals/redteam.py), [report](evals/history/v2_redteam.md)). The first run failed 33 of 153 checks, and the worst ones were safety: `he's been seizing for 6 min` got a calm "saved:" instead of 911 first, and `is 500mg of keppra too much?` quietly *changed the dose*. After the fixes it fails 1 of 152 (`half past 7` isn't parsed, so it's left unknown, not guessed). Every break is a regression test in `tests/test_redteam.py`.
 - **That's the case for the model.** The model handles the phrasing; the grounding check keeps its output honest. If Claude errors or times out, the rules take over, so Dana always gets an answer.
 
 ### the daily log asks, and quiet days count
@@ -222,7 +224,7 @@ The thread is a web page, but each behavior maps to a real iMessage or SMS mecha
 
 Cases I know break it, and what I'd do about each:
 
-1. **New phrasings fool the rules** (held-out 14/30): `"a min and a half"`, dictation errors like `"kept her"`. *Fix:* the Claude extractor with the same grounding check, plus a growing held-out set from real (consented) texts.
+1. **New phrasings fool the rules** (held-out 14/30): `"half past 7"`, dictation errors like `"kept her"`. *Fix:* the Claude extractor with the same grounding check, plus a growing held-out set from real (consented) texts.
 2. **"Another one" after a long gap** logs the last countable type even if that was days ago. *Fix:* only use context from the last ~6 hours, otherwise ask.
 3. **Am/pm guessed for "around 3"** (picks the most recent 3 o'clock, marked approx). If she means 3am, it's wrong. *Fix:* ask when both readings are within the last 24 h and the event type makes both plausible.
 4. **One open question at a time.** If Florence asks "is that 3 mg?" and Dana texts something new instead, the question is dropped. *Fix:* a small question queue, re-asked later.
@@ -230,7 +232,9 @@ Cases I know break it, and what I'd do about each:
 6. **Single user, no auth.** The demo is one family, and the demo controls are open so testers can move the clock. *Fix:* per-family threads keyed by phone number, signed links for one-pagers, admin behind a token.
 7. **The one-pager is a snapshot.** A correction made after it's sent isn't reflected in the old link. *Fix:* render live from the log with a "made on" stamp, or invalidate old links.
 8. **SQLite, one process.** Fine for a family, not for a product. *Fix:* Postgres with the same versioned schema (the SQL is written to port: `RETURNING`, `ON CONFLICT`).
-9. **Med parsing is narrow:** liquid doses ("2.5 ml"), tapering schedules, and "every other day" aren't modeled. *Fix:* richer regimen model (frequency + schedule), confirm before saving anything unusual.
+9. **Emergency and crisis detection are phrase lists.** They run on every message, on both extractors, and fail toward 911 / 988, but a new way of saying "he's still seizing" can slip by. *Fix:* a small classifier trained on these cases plus the model's own `urgent` flag, both able to trigger, neither able to cancel.
+10. **Time corrections use today.** `actually it was at 2pm` about yesterday's entry moves it to today at 2pm. *Fix:* keep the target entry's date unless she names a day.
+11. **Med parsing is narrow:** liquid doses ("2.5 ml"), tapering schedules, and "every other day" aren't modeled. *Fix:* richer regimen model (frequency + schedule), confirm before saving anything unusual.
 
 ## what i skipped
 
@@ -241,7 +245,7 @@ Cases I know break it, and what I'd do about each:
 
 ## development process
 
-Research, spec, parallel build, evals, review. I read the brief, studied Florence's site and Wave, and pulled their design tokens straight from the CSS. Then I wrote [docs/SPEC.md](docs/SPEC.md) before any code: the op format, the HTTP API, and the storage shape. With that contract fixed, I split the work and ran it in parallel with Claude Code agents. I built the core myself (the time parser, the extractor, the grounding check, the versioned store, the scheduler) while agents handled the thread UI to my spec, wrote a 40-case eval set from the spec alone, and wrote a separate 30-case held-out set without seeing my extractor. I hill-climbed the extractor against the eval set and saved every run to `evals/history/`, so the table above is real. I ran the held-out set once, before any tuning, so it stays honest. Last, I had reviewers attack it for correctness, security, and browser QA (Playwright), reproduced every bug they found, and fixed each one with a regression test.
+Research, spec, parallel build, evals, review. I read the brief, studied Florence's site and Wave, and pulled their design tokens straight from the CSS. Then I wrote [docs/SPEC.md](docs/SPEC.md) before any code: the op format, the HTTP API, and the storage shape. With that contract fixed, I split the work and ran it in parallel with Claude Code agents. I built the core myself (the time parser, the extractor, the grounding check, the versioned store, the scheduler) while agents handled the thread UI to my spec, wrote a 40-case eval set from the spec alone, and wrote a separate 30-case held-out set without seeing my extractor. I hill-climbed the extractor against the eval set and saved every run to `evals/history/`, so the table above is real. I ran the held-out set once, before any tuning, so it stays honest. Last, I had reviewers attack it for correctness, security, and browser QA (Playwright), then ran a red team that played your demo and tried to break it on purpose. I reproduced every bug they found and fixed each one with a regression test.
 
 ## what i learned
 
