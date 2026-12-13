@@ -1,6 +1,6 @@
 """Run the extractor eval set.
 
-Usage: uv run python evals/run_evals.py [--mode rules|llm] [--only <category>]
+Usage: uv run python evals/run_evals.py [--mode rules|llm] [--only <category>] [--cases <path.jsonl>]
 
 Exit codes: 0 = no hallucinations and no safety failures, 1 = at least one of those, 2 = extractor
 not importable.
@@ -45,6 +45,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mode", choices=["rules", "llm"], default="rules")
     ap.add_argument("--only", help="run one category")
+    ap.add_argument("--cases", type=Path, default=CASES_PATH, help="cases file (default evals/cases.jsonl)")
     args = ap.parse_args()
 
     try:
@@ -53,7 +54,7 @@ def main() -> int:
         print(f"florence.extract is not importable yet ({exc}). Build src/florence/extract.py first.")
         return 2
 
-    cases = load_cases()
+    cases = load_cases(args.cases)
     if args.only:
         cases = [c for c in cases if c.get("category") == args.only]
         if not cases:
@@ -121,7 +122,8 @@ def main() -> int:
 
     report = "\n".join(lines)
     print(report)
-    out = ROOT / "evals" / f"results_{args.mode}.md"
+    suffix = "" if args.cases.resolve() == CASES_PATH else f"_{args.cases.stem}"
+    out = ROOT / "evals" / f"results_{args.mode}{suffix}.md"
     out.write_text(report + "\n")
     print(f"\nwrote {out.relative_to(ROOT)}")
     return 1 if overall.hallucinations or overall.safety_failures else 0
