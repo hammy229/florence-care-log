@@ -93,7 +93,7 @@ def parse_when(text: str, now: datetime, tz: str = "America/Chicago") -> When:
     day, day_text = _resolve_day(t, now_local)
 
     if m := re.search(r"\b(just now|just happened|just had|right now|a (?:few|couple) (?:min(?:ute)?s?) ago)\b", t):
-        return When(m.group(0), now - timedelta(minutes=15), now, "approx")
+        return When("just now", now - timedelta(minutes=15), now, "approx")
     if m := re.search(r"\b(?:an|1|one) (?:hour|hr) ago\b", t):
         return When(m.group(0), now - timedelta(minutes=90), now - timedelta(minutes=30), "approx")
     if m := re.search(r"\blast night\b", t):

@@ -394,7 +394,8 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
             types = _event_types(n)
             if not types and RE_ANOTHER.search(n):
                 prev = next((o for o in reversed(ops) if o["op"] == "log"), None)
-                prev_type = prev["type"] if prev else (recent[0]["type"] if recent else None)
+                countable = [r for r in recent if r["type"] in ("seizure", "fall", "mood")]
+                prev_type = prev["type"] if prev else (countable[0]["type"] if countable else None)
                 if prev_type:
                     types = [prev_type]
                 else:
