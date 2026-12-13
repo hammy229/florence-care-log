@@ -73,6 +73,7 @@
 
   function api(method, path, body) {
     var opts = { method: method, headers: {} };
+    if (path.indexOf("/api/admin/") === 0) opts.headers["X-Florence-Demo"] = "1"; // CSRF guard on demo endpoints
     if (body !== undefined) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
