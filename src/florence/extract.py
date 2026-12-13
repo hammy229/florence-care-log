@@ -95,9 +95,21 @@ RE_ANOTHER = re.compile(r"\b(another one|one more|happened again|had another|aga
 RE_URGENT = re.compile(r"\b(still seizing|won'?t stop|not stopping|can'?t wake (?:him|her)|not breathing|isn'?t breathing|turning blue|blue lips|unresponsive|over 5 minutes and|been going for \d+ ?min)\b")
 RE_ADVICE = re.compile(
     r"\b(should i|should we|can i|can we|is it (?:ok|okay|safe|normal|bad|serious)|do i need to|do we need to|how much (?:should|can)|what dose|"
-    r"is (?:this|that|it) (?:normal|bad|serious|autism|epilepsy|a seizure|because)|what(?:'s| is) causing|why (?:is|does|did|do) (?:he|she|sam)|"
+    r"is (?:this|that|it) (?:normal|bad|serious|autism|epilepsy|a seizure|because)|what (?:do|should) (?:i|we) do|would it hurt|"
+    r"what(?:'s| is) causing|why (?:is|does|did|do) (?:he|she|sam)|"
     r"double (?:his|her|the)|extra dose|give (?:him|her) (?:more|extra|another)|skip (?:his|her|the|a) dose|stop (?:giving|his|her)|"
     r"increase (?:his|her|the)|lower (?:his|her|the)|is that too (?:much|high|low)|right\?|diagnos\w*)"
+)
+RE_DAY = re.compile(
+    r"\b(?:(?:a |pretty |really |very |kinda |such a )?(good|great|ok|okay|fine|quiet|easy|normal|uneventful|calm|chill|rough|bad|hard|tough|long|awful|terrible) (?:day|one)"
+    r"|nothing (?:to report|happened|new|much)|all good|no seizures?(?: today)?|seizure[- ]free(?: today)?|no issues)\b"
+)
+DAY_QUALITY = {"good": "good", "great": "good", "easy": "good", "calm": "good", "chill": "good", "quiet": "good",
+               "ok": "ok", "okay": "ok", "fine": "ok", "normal": "ok", "uneventful": "ok",
+               "rough": "bad", "bad": "bad", "hard": "bad", "tough": "bad", "long": "bad", "awful": "bad", "terrible": "bad"}
+RE_HYPOTHETICAL = re.compile(
+    r"\b(if|in case|what if|whenever|next time|tomorrow|tmrw|will (?:he|she)|is going to)\b"
+    r"|\b(his|her|sam'?s) (sister|brother|sibling|friend|cousin|classmate)\b|\b(my|our) (daughter|other (?:kid|son))\b"
 )
 RE_QUESTION = re.compile(r"\?|^\s*(should|can|is|do|does|what|why|how|could|would)\b")
 
@@ -395,6 +407,8 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
             if (med := _med_op(n, clause, now, tz)) is not None:
                 ops.append(med)
                 continue
+            if RE_HYPOTHETICAL.search(n):
+                continue  # "if he has one tomorrow", "next time", "his sister fell": not Sam, not now
             types = _event_types(n)
             if not types and last_log is not None and last_log["type"] == "seizure" and re.match(r"^(?:and\s+)?(\d+|one|two|three)\b", n):
                 n = re.sub(r"^(?:and\s+)?(\d+|one|two|three)\b", lambda m: m.group(1) + " seizures", n)
@@ -437,6 +451,18 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
                 ops.append(op)
                 last_log = op
             pending_mods = []
+    # A day with nothing to log is still a logged day: "good day, no seizures" must not look like a gap.
+    if not any(o["op"] in ("log", "correct", "retract", "med_set", "med_stop", "onepager", "decline") for o in ops):
+        m = RE_DAY.search(nfull)
+        if m and not RE_QUESTION.search(full) and not re.search(r"\b(if|tomorrow|will)\b", nfull):
+            det = {}
+            if m.group(1):
+                det["quality"] = DAY_QUALITY[m.group(1)]
+            if re.search(r"\bno seizures?\b|seizure[- ]free", nfull):
+                det["no_seizures"] = True
+            ops = [o for o in ops if o["op"] not in ("smalltalk", "clarify")]
+            ops.append({"op": "log", "type": "day", "when": default_unknown(now, tz).as_dict(), "details": det,
+                        "evidence": next((t for t in texts if RE_DAY.search(normalize(t))), full).strip()})
     for o in ops:
         o.pop("_msg", None)
     if not ops:
@@ -479,6 +505,8 @@ Hard rules:
 - "another one" with nothing to refer to -> "clarify".
 - Medication regimens said out loud -> "med_set" with times_local only if exact clock times were said, otherwise times_text labels like ["morning","evening"].
 - One-pager / summary for a doctor -> "onepager" with visit_text = the phrase naming the visit day, if any.
+- A whole-day summary with nothing specific ("good day", "rough day", "no seizures today") -> "log" with type "day", details.quality good|ok|bad, details.no_seizures true only if she said so.
+- Hypotheticals, plans and other people ("if he has one tomorrow", "his sister fell", "the appointment is friday") are not logs.
 - Thanks / ok -> "smalltalk".
 Return every op through the record_ops tool."""
 
@@ -494,7 +522,7 @@ LLM_TOOL = {
                     "type": "object",
                     "properties": {
                         "op": {"type": "string", "enum": ["log", "correct", "retract", "med_set", "med_stop", "onepager", "clarify", "decline", "smalltalk"]},
-                        "type": {"type": "string", "enum": ["seizure", "fall", "sleep", "food", "mood", "symptom", "dose_taken", "dose_missed", "note"]},
+                        "type": {"type": "string", "enum": ["seizure", "fall", "sleep", "food", "mood", "symptom", "dose_taken", "dose_missed", "day", "note"]},
                         "when_text": {"type": "string"},
                         "details": {"type": "object", "description": "Only keys that were said: duration_sec, duration_approx, count, quality (good|ok|bad), hours, wakings, mood, symptom, temp_f, med_name, injury, descriptors (list), rescue_med"},
                         "evidence": {"type": "string"},

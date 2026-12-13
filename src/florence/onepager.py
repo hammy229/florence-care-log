@@ -79,6 +79,7 @@ def analyze(today: date) -> dict:
 
     recent_cut = today - timedelta(days=13)
     notable = [e for e in in_win if e["type"] in ("seizure", "fall", "symptom") and _ld(e["when"]["start"]) >= recent_cut]
+    said_no_seizures = len({_ld(e["when"]["start"]) for e in in_win if e["type"] == "day" and e["details"].get("no_seizures")})
     long_sz = [e for e in in_win if e["type"] == "seizure" and (e["details"].get("duration_sec") or 0) >= 300]
     sleep = [e for e in in_win if e["type"] == "sleep" and _ld(e["when"]["start"]) >= recent_cut]
     corrected = conn().execute(
@@ -100,6 +101,7 @@ def analyze(today: date) -> dict:
         "long_sz": long_sz, "sleep_bad": sum(1 for e in sleep if e["details"].get("quality") == "bad"),
         "sleep_logged": len(sleep), "corrected": corrected, "doses": dose_counts, "questions": questions,
         "meds": store.active_meds(), "falls": sum(1 for e in in_win if e["type"] == "fall"),
+        "said_no_seizures": said_no_seizures,
     }
 
 
@@ -231,7 +233,7 @@ footer{{margin:26px 36px 0;padding:14px 0 28px;border-top:1px solid var(--rule);
 <h2>Medications now</h2><ul>{meds}</ul>
 <h2>Medication changes and seizures</h2><ul>{changes}</ul>
 <h2>Seizures per week</h2>{_bars_svg(a['weeks'], a['changes'], a['start'])}
-<p class="muted">{a['with_duration']} of {a['sz_entries']} seizure entries have a length. {gap_days} days have no log, and they are left blank, not counted as zero.</p>
+<p class="muted">{a['with_duration']} of {a['sz_entries']} seizure entries have a length. {gap_days} days have no log, and they are left blank, not counted as zero.{f" On {a['said_no_seizures']} day{'s' if a['said_no_seizures'] != 1 else ''} Dana said there were no seizures." if a['said_no_seizures'] else ''}</p>
 <h2>Last 2 weeks, in Dana's words</h2><ul>{notable}</ul>
 <h2>Sleep and doses, last 2 weeks</h2><ul><li>Sleep: {e(sleep_line)}</li><li>Doses: {e(dose_line)}</li></ul>
 </main><footer>Every number here is a count of what Dana logged by text. It is not a diagnosis or medical advice.

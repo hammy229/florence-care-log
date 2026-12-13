@@ -79,3 +79,24 @@ def test_no_reminder_for_a_dose_before_she_told_us(fresh):
     store.set_med({"name": "keppra", "dose_amount": 250, "dose_unit": "mg", "times_local": ["08:00"],
                    "effective_from": "2026-11-24", "evidence": "keppra 250 mg at 8am"}, [])
     assert scheduler.tick() == []
+
+
+def test_checkin_once_a_day_only_if_nothing_logged(fresh):
+    clock.set_now(datetime.fromisoformat("2026-11-24T20:31:00-06:00"))
+    assert scheduler.checkin() is True
+    assert scheduler.checkin() is False  # never twice
+    assert "how was sam's day" in outs()[-1]["body"]
+
+
+def test_no_checkin_when_already_logged(fresh):
+    from florence import store as st
+    clock.set_now(datetime.fromisoformat("2026-11-24T12:00:00-06:00"))
+    st.add_entry({"type": "seizure", "when": {"text": "", "start": "2026-11-24T18:00:00+00:00",
+                  "end": "2026-11-24T18:00:00+00:00", "precision": "unknown"}, "details": {}, "evidence": "seizure"}, [])
+    clock.set_now(datetime.fromisoformat("2026-11-24T20:31:00-06:00"))
+    assert scheduler.checkin() is False
+
+
+def test_no_checkin_late_at_night(fresh):
+    clock.set_now(datetime.fromisoformat("2026-11-24T23:30:00-06:00"))
+    assert scheduler.checkin() is False

@@ -25,7 +25,7 @@ RE_NO = re.compile(r"^\W*(no|nope|nah|n|wrong|not right|don'?t|missed it|missed|
 RE_UNDO = re.compile(r"^\W*(undo|put it back|bring it back|restore)\W*$")
 TYPE_LABEL = {"seizure": "seizure", "fall": "fall", "sleep": "sleep", "food": "eating", "mood": "mood",
               "symptom": "symptom", "dose_taken": "dose given", "dose_missed": "dose missed", "note": "note",
-              "question": "question for the doctor"}
+              "question": "question for the doctor", "day": "day check-in"}
 
 
 # ---------------------------------------------------------------- formatting
@@ -72,6 +72,8 @@ def describe(e: dict) -> str:
         bits.append(fmt_secs(d["duration_sec"], d.get("duration_approx", False)))
     elif "duration_text" in d:
         bits.append(d["duration_text"])
+    if d.get("no_seizures"):
+        bits.append("no seizures")
     for k in ("quality", "mood", "symptom", "injury", "med_name"):
         if d.get(k) and not (k == "quality" and d.get("mood")):
             bits.append(f"{d[k]}" if k != "quality" else f"{d[k]}")
@@ -244,6 +246,8 @@ def apply_ops(ops: list[dict], ids: list[int], texts: list[str], photo: bool = F
         if photo:
             body += "\n(photo attached)"
         lines.insert(0, f"{head}\n{body}")
+        if any(e["type"] == "day" and e["details"].get("quality") == "bad" for e in saved) and len(saved) == 1:
+            lines.append("sorry it was a hard one. if anything happened you want on his record (seizures, sleep, meals), just tell me.")
         if not store.kv_get("told_how_to_fix"):
             lines.append("if anything's wrong, just tell me, like \"that was a fall, not a seizure\".")
             store.kv_set("told_how_to_fix", True)

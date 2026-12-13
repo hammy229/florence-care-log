@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS onepagers (
   doctor TEXT,
   html TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS checkins (
+  local_date TEXT PRIMARY KEY,
+  sent_at TEXT NOT NULL,
+  message_id INTEGER
+);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 
@@ -139,7 +144,7 @@ class tx:
 def reset() -> None:
     with _lock:
         c = conn()
-        for t in ("reactions", "messages", "entries", "meds", "dose_slots", "pending", "onepagers", "kv"):
+        for t in ("reactions", "messages", "entries", "meds", "dose_slots", "pending", "onepagers", "checkins", "kv"):
             c.execute(f"DELETE FROM {t}")
         c.execute("DELETE FROM sqlite_sequence")
 

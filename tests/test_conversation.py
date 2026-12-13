@@ -167,3 +167,15 @@ def test_reminder_does_not_eat_open_question(client):
     send(client, "9pm")
     mel = [m for m in store.active_meds() if m["name"] == "melatonin"][0]
     assert mel["times_local"] == ["21:00"]
+
+
+def test_quiet_day_is_a_logged_day(client):
+    send(client, "quiet day, no seizures")
+    e = store.active_entries(types=("day",))
+    assert e and e[0]["details"] == {"quality": "good", "no_seizures": True}
+    assert store.active_entries(types=("seizure",)) == []
+
+
+def test_hypothetical_is_not_logged(client):
+    send(client, "if he has a seizure tomorrow what do i do")
+    assert store.active_entries(types=("seizure", "day")) == []

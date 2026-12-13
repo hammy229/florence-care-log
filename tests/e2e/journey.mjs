@@ -1,10 +1,11 @@
-// Run: npm i playwright && node tests/e2e/journey.mjs  (server on :8011, FLORENCE_DB scratch)
+// Run: npm i playwright && node tests/e2e/journey.mjs  (server on :8011 or pass a base URL, FLORENCE_DB scratch)
 import { chromium } from 'playwright';
+const BASE = process.argv[2] || 'http://localhost:8011';
 const b = await chromium.launch({channel:'chrome'});
 const ctx = await b.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,hasTouch:true,isMobile:true});
 const page = await ctx.newPage();
 const errs=[]; page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')errs.push(m.text())}); page.on('pageerror',e=>errs.push('PE '+e.message));
-await page.goto('http://localhost:8011/');
+await page.goto(BASE + '/');
 await page.evaluate(()=>fetch('/api/admin/seed',{method:'POST',headers:{'content-type':'application/json','X-Florence-Demo':'1'},body:'{}'}));
 await page.reload(); await page.waitForTimeout(1200);
 async function send(t){ await page.fill('#composer-input',t); await page.press('#composer-input','Enter'); }

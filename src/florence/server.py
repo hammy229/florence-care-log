@@ -53,6 +53,7 @@ class ClockIn(BaseModel):
 def tick_all() -> None:
     agent.process_due()
     scheduler.tick()
+    scheduler.checkin()
 
 
 @contextlib.asynccontextmanager
@@ -224,7 +225,7 @@ def set_clock(c: ClockIn, request: Request):
 def admin_tick(request: Request):
     _admin(request)
     agent.process_due(force=True)
-    return {"sent": scheduler.tick()}
+    return {"sent": scheduler.tick(), "checkin": scheduler.checkin()}
 
 
 @app.post("/api/admin/reset")

@@ -21,6 +21,8 @@ from .extract import TZ
 from .timeparse import local_dt
 
 LATE_WINDOW = timedelta(hours=2)
+CHECKIN_AT = (20, 30)   # 8:30pm local, after bedtime routines start
+CHECKIN_UNTIL = 23      # don't text a tired parent after 11pm
 
 
 def slot_key(med_id: str, d: date, hhmm: str) -> str:
@@ -96,6 +98,36 @@ def tick(now: datetime | None = None) -> list[str]:
         store.add_pending("dose", {"slot_key": s["slot_key"]}, mid)
         sent.append(s["slot_key"])
     return sent
+
+
+def checkin(now: datetime | None = None, tz: str = TZ) -> bool:
+    """Ask how the day went, once per local day, only if nothing has been logged today."""
+    now = now or clock.now()
+    zone = ZoneInfo(tz)
+    local = now.astimezone(zone)
+    if not ((local.hour, local.minute) >= CHECKIN_AT and local.hour < CHECKIN_UNTIL):
+        return False
+    today = local.date()
+    start, end = local_dt(today, 0, zone), local_dt(today, 24, zone)
+    logged_today = conn().execute(
+        "SELECT 1 FROM entries WHERE status = 'active' AND type != 'question' AND start_utc >= ? AND start_utc < ? LIMIT 1",
+        (clock.iso(start), clock.iso(end))).fetchone()
+    with tx() as c:
+        claimed = c.execute("INSERT INTO checkins (local_date, sent_at) VALUES (?, ?) ON CONFLICT(local_date) DO NOTHING",
+                            (today.isoformat(), clock.iso(now))).rowcount == 1
+    if not claimed or logged_today:
+        return False
+    y0, y1 = local_dt(today - timedelta(days=1), 0, zone), start
+    logged_yesterday = conn().execute(
+        "SELECT 1 FROM entries WHERE status = 'active' AND type != 'question' AND start_utc >= ? AND start_utc < ? LIMIT 1",
+        (clock.iso(y0), clock.iso(y1))).fetchone()
+    body = "how was sam's day? tell me anything worth saving: seizures, sleep, meals, mood. or just \"quiet day\"."
+    if not logged_yesterday and conn().execute("SELECT 1 FROM entries LIMIT 1").fetchone():
+        body += " (nothing got logged yesterday either, so if you remember anything from then, send that too.)"
+    mid = store.say(body, quick_replies=["quiet day, no seizures", "rough day"])
+    with tx() as c:
+        c.execute("UPDATE checkins SET message_id = ? WHERE local_date = ?", (mid, today.isoformat()))
+    return True
 
 
 def dose_summary(since_local: date, until_local: date) -> dict:

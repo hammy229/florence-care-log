@@ -13,7 +13,7 @@ from florence import clock, db  # noqa: E402
 @pytest.fixture()
 def fresh():
     db.connect(":memory:")
-    clock.set_now(datetime.fromisoformat("2026-11-23T22:40:00-06:00"))
+    clock.set_now(datetime.fromisoformat("2026-11-23T23:10:00-06:00"))
     yield
     clock.set_now(None)
 
