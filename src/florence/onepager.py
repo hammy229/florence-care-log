@@ -169,11 +169,13 @@ def render(a: dict, visit: date | None, doctor: str | None) -> str:
     visit_s = f"Visit: {_fmt(visit)}" if visit else "Visit date not given"
     meds = "".join(f"<li>{e(describe_med(m))} <span class='muted'>(since {e(_fmt(date.fromisoformat(m['effective_from'])))})</span></li>" for m in a["meds"]) or "<li class='muted'>No medications logged.</li>"
     changes = "".join(f"<li>{e(compare_sentence(c))}</li>" for c in a["changes"]) or "<li class='muted'>No medication changes in this window.</li>"
+    def _line(n):
+        parts = describe(n).split(", ")
+        return ", ".join([parts[0]] + parts[2:])  # the date is shown in bold already
+
     notable = "".join(
-        f"<li><b>{e(_fmt(_ld(n['when']['start'])))}</b> {e(describe(n).split(', ', 2)[0])}"
-        f"{', ' + e(n['when']['text']) if n['when'].get('text') else ''}"
-        f"{', ' + e(describe(n).split(', ', 2)[2]) if describe(n).count(', ') >= 2 else ''}"
-        f"<div class='quote'>“{e(n['evidence'].split(' | correction:')[0])}”</div></li>"
+        f"<li><b>{e(_fmt(_ld(n['when']['start'])))}</b> {e(_line(n))}"
+        f"<div class='quote'>\u201c{e(n['evidence'].split(' | correction:')[0])}\u201d</div></li>"
         for n in sorted(a["notable"], key=lambda n: n["when"]["start"], reverse=True)[:8]
     ) or "<li class='muted'>Nothing logged in the last 2 weeks.</li>"
     qs = "".join(f"<li>{e(q)}</li>" for q in suggested_questions(a)) or "<li class='muted'>No questions saved yet.</li>"
@@ -185,27 +187,46 @@ def render(a: dict, visit: date | None, doctor: str | None) -> str:
     gap_days = WINDOW_DAYS - a["logged_days"]
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>
-:root{{--ink:#2d3142;--yale:#1c466f;--muted:#5f6b7e;--cloud:#f0f4f8;--line:#bfc0c0}}
-*{{box-sizing:border-box}}body{{margin:0;font:17px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:#fff}}
-main{{max-width:760px;margin:0 auto;padding:28px 22px 40px}}
-h1{{font-family:"Source Serif 4",Georgia,serif;font-weight:500;letter-spacing:-0.03em;font-size:34px;line-height:1.1;margin:0;color:var(--yale)}}
-h2{{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:26px 0 8px;font-weight:600}}
-.sub{{color:var(--muted);margin-top:6px}}.muted{{color:var(--muted)}}
-.stats{{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}}
-.stat{{background:var(--cloud);border-radius:12px;padding:12px 14px}}.stat b{{display:block;font-size:28px;color:var(--yale);line-height:1.1}}
-ul{{margin:0;padding-left:20px}}li{{margin:6px 0}}.quote{{color:var(--muted);font-style:italic;font-size:15px}}
-.qs li{{font-weight:500}}svg{{width:100%;height:auto;margin-top:4px}}
-footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}}
-@media print{{body{{font-size:13px}}main{{padding:0}}h1{{font-size:24px}}.stat b{{font-size:20px}}h2{{margin-top:14px}}}}
-@media (max-width:520px){{.stats{{grid-template-columns:1fr 1fr}}}}
-</style></head><body><main>
+:root{{--ink:#2d3142;--yale:#1c466f;--deep:#253c59;--muted:#5f6b7e;--cloud:#f0f4f8;--rule:#e2e6ec;--sky:#6eb9ff;--paper:#fffdf8}}
+*{{box-sizing:border-box}}
+body{{margin:0;font:16px/1.5 "Inter","Inter Tight",system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:#e9edf2}}
+.sheet{{max-width:820px;margin:28px auto;background:#fff;border-radius:24px;overflow:hidden;box-shadow:0 20px 50px -24px #2d314259}}
+.band{{position:relative;color:#fff;padding:30px 36px 28px;background:linear-gradient(#112e4c,#1c466f);overflow:hidden}}
+.band:before{{content:"";position:absolute;inset:0;background-image:linear-gradient(to right,#ffffff0f 1px,transparent 1px),linear-gradient(to bottom,#ffffff0f 1px,transparent 1px);background-size:48px 48px;
+ -webkit-mask-image:radial-gradient(65% 75% at 50% 42%,#000 0%,#0000008c 55%,#0000 100%);mask-image:radial-gradient(65% 75% at 50% 42%,#000 0%,#0000008c 55%,#0000 100%)}}
+.band>*{{position:relative}}
+.eyebrow{{font:500 11.5px/1.3 "IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;opacity:.8}}
+h1{{font-family:"Spectral","Source Serif 4",Georgia,serif;font-weight:500;letter-spacing:-0.04em;font-size:40px;line-height:1.08;margin:10px 0 0}}
+.sub{{margin-top:10px;color:#d6e2ef;font-size:15px}}
+main{{padding:8px 36px 32px}}
+h2{{font:500 11.5px/1.3 "IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+ margin:28px 0 10px;padding-top:14px;border-top:1px solid var(--rule)}}
+.muted{{color:var(--muted)}}
+.stats{{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:22px;border-top:1px solid #ffffff2e}}
+.stat{{padding:14px 0 0;color:#d6e2ef;font-size:14px}}.stat+.stat{{padding-left:18px;border-left:1px solid #ffffff2e}}
+.stat b{{display:block;font-family:"Spectral","Source Serif 4",Georgia,serif;font-weight:500;font-size:34px;letter-spacing:-0.03em;color:#fff;line-height:1.05}}
+ul{{margin:0;padding-left:0;list-style:none}}li{{margin:0;padding:9px 0;border-bottom:1px solid var(--rule)}}li:last-child{{border-bottom:0}}
+.qs li{{font-weight:500;padding-left:26px;position:relative}}.qs li:before{{content:"?";position:absolute;left:0;top:11px;width:18px;height:18px;border-radius:999px;
+ background:var(--cloud);color:var(--yale);font:600 11px/18px "IBM Plex Mono",ui-monospace,monospace;text-align:center}}
+.quote{{color:var(--muted);font-family:"Spectral","Source Serif 4",Georgia,serif;font-style:italic;font-size:15.5px;margin-top:2px}}
+b{{font-weight:600}}svg{{width:100%;height:auto;margin-top:4px}}
+footer{{margin:26px 36px 0;padding:14px 0 28px;border-top:1px solid var(--rule);color:var(--muted);font-size:12.5px}}
+.cols{{display:grid;grid-template-columns:1fr 1fr;gap:0 32px}}
+@media print{{body{{background:#fff;font-size:12px}}.sheet{{margin:0;box-shadow:none;border-radius:0;max-width:none}}
+ .band{{-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:18px 22px}}h1{{font-size:26px}}.stat b{{font-size:22px}}main{{padding:0 22px}}
+ h2{{margin-top:12px;padding-top:8px}}li{{padding:5px 0}}footer{{margin:10px 22px 0}}}}
+@media (max-width:640px){{.sheet{{margin:0;border-radius:0}}.band,main{{padding-left:20px;padding-right:20px}}footer{{margin:20px}}h1{{font-size:32px}}.cols{{grid-template-columns:1fr}}}}
+</style></head><body><div class="sheet">
+<header class="band">
+<div class="eyebrow">florence · one-pager · {e(visit_s)}</div>
 <h1>{title}</h1>
-<div class="sub">Sam, age 7 · {e(visit_s)} · Covers {e(_fmt(a['start']))} to {e(_fmt(a['today']))} · Made from Dana's texts</div>
+<div class="sub">Sam, age 7 · Covers {e(_fmt(a['start']))} to {e(_fmt(a['today']))} · Made from Dana's texts</div>
 <div class="stats">
 <div class="stat"><b>{a['total_sz']}</b>seizures logged</div>
 <div class="stat"><b>{a['logged_days']}/{WINDOW_DAYS}</b>days with any log</div>
 <div class="stat"><b>{a['falls']}</b>fall{'s' if a['falls'] != 1 else ''} logged</div>
 </div>
+</header><main>
 <h2>Questions to ask</h2><ul class="qs">{qs}</ul>
 <h2>Medications now</h2><ul>{meds}</ul>
 <h2>Medication changes and seizures</h2><ul>{changes}</ul>
@@ -213,10 +234,10 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
 <p class="muted">{a['with_duration']} of {a['sz_entries']} seizure entries have a length. {gap_days} days have no log, and they are left blank, not counted as zero.</p>
 <h2>Last 2 weeks, in Dana's words</h2><ul>{notable}</ul>
 <h2>Sleep and doses, last 2 weeks</h2><ul><li>Sleep: {e(sleep_line)}</li><li>Doses: {e(dose_line)}</li></ul>
-<footer>Every number here is a count of what Dana logged by text. It is not a diagnosis or medical advice.
+</main><footer>Every number here is a count of what Dana logged by text. It is not a diagnosis or medical advice.
 {f"{a['corrected']} entries were corrected by Dana; this page shows the corrected versions." if a['corrected'] else ''}
 Made {e(_fmt(a['today']))}.</footer>
-</main></body></html>"""
+</div></body></html>"""
 
 
 def build_onepager(visit_date: str | None, doctor: str | None) -> tuple[str, str]:
