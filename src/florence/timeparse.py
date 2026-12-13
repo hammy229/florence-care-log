@@ -94,6 +94,10 @@ def parse_when(text: str, now: datetime, tz: str = "America/Chicago") -> When:
 
     if m := re.search(r"\b(just now|just happened|just had|right now|a (?:few|couple) (?:min(?:ute)?s?) ago)\b", t):
         return When("just now", now - timedelta(minutes=15), now, "approx")
+    if m := re.search(r"\b(\d+|five|ten|fifteen|twenty|thirty)\s*(min(?:ute)?s?|hours?|hrs?)\s+ago\b", t):
+        n = int(m.group(1)) if m.group(1).isdigit() else {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30}[m.group(1)]
+        at = now - (timedelta(hours=n) if m.group(2).startswith("h") else timedelta(minutes=n))
+        return When(m.group(0), at - timedelta(minutes=5), min(now, at + timedelta(minutes=5)), "approx")
     if m := re.search(r"\b(?:an|1|one) (?:hour|hr) ago\b", t):
         return When(m.group(0), now - timedelta(minutes=90), now - timedelta(minutes=30), "approx")
     if m := re.search(r"\blast night\b", t):
@@ -182,6 +186,8 @@ def resolve_visit_date(text: str, now: datetime, tz: str = "America/Chicago") ->
     if m := re.search(rf"\b({_DAY_NAMES})\b", t):
         word = m.group(1)
         wd = WEEKDAYS.index(word) if word in WEEKDAYS else WEEKDAY_ABBR[word]
+        if re.search(rf"\blast {word}\b", t):
+            return today - timedelta(days=(today.weekday() - wd) % 7 or 7)
         delta = (wd - today.weekday()) % 7 or 7
         if re.search(r"\bnext week\b", t) and delta < 7:
             delta += 7
@@ -205,11 +211,14 @@ _NUM = r"(\d+(?:\.\d+)?|a couple of|a couple|couple|forty five|fifteen|twenty|th
 def parse_duration(text: str) -> tuple[int | None, bool, str | None]:
     """'about 2 minutes' -> (120, True, 'about 2 minutes'); 'a few minutes' -> (None, True, 'a few minutes')."""
     t = text.lower()
+    if m := re.search(rf"(?:\b(?P<ap>{_APPROX_RE})\s+)?\b(?P<n>a|an|one|\d+)\s+(?P<u>min(?:ute)?s?|hours?|hrs?)\s+and a half\b", t):
+        base = 1 if m.group("n") in ("a", "an", "one") else int(m.group("n"))
+        return int((base + 0.5) * (3600 if m.group("u").startswith("h") else 60)), bool(m.group("ap")), m.group(0).strip()
     if m := re.search(rf"(?:\b{_APPROX_RE}\s+)?(?:\ba\s+)?\b(few|several)\s+(sec(?:ond)?s?|min(?:ute)?s?)\b", t):
         return None, True, m.group(0).strip()
     m = re.search(
         rf"(?:\b(?P<approx>{_APPROX_RE}|almost|nearly|over|under|less than|more than|at least)\s+)?\b{_NUM}"
-        rf"(?:\s*(?:-|to)\s*(?P<hi>\d+(?:\.\d+)?))?\s*(?P<unit>seconds?|secs?|minutes?|mins?|hours?|hrs?|s\b|m\b)(?P<ish>\s*-?ish)?",
+        rf"(?:\s*(?:-|to)\s*(?P<hi>\d+(?:\.\d+)?))?\s*(?P<unit>seconds?|secs?|minutes?|mins?|hours?|hrs?|s\b|m\b)(?![a-z])(?P<ish>\s*-?ish)?(?!\s*ago\b)",
         t,
     )
     if not m:
@@ -222,6 +231,10 @@ def parse_duration(text: str) -> tuple[int | None, bool, str | None]:
         except ValueError:
             return None, False, None
     unit = m.group("unit")
+    if m.group("hi"):  # "2-3 min": the low end she said, marked approximate; never a midpoint she didn't say
+        return int(round(val * (1 if unit.startswith("s") else 3600 if unit.startswith("h") else 60))), True, m.group(0).strip()
+    if raw in ("a", "an") and unit.startswith("s"):  # "for a sec" means brief, not 1 second
+        return None, True, m.group(0).strip()
     if unit == "m" and re.search(r"\d\s*m\b\s*(g|l)", t):
         return None, False, None
     mult = 1 if unit.startswith("s") else 3600 if unit.startswith("h") else 60

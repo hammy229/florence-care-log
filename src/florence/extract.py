@@ -66,7 +66,7 @@ def _fix_word(w: str) -> str:
 
 def normalize(text: str) -> str:
     """Lowercase and repair typos in the words we care about ("siezure" -> "seizure")."""
-    t = text.replace("’", "'").replace("‘", "'")
+    t = re.sub(r"[\u200b-\u200d\u2060\ufeff]", "", text).replace("’", "'").replace("‘", "'")
     t = re.sub(r"\b(\d+)\s*x\b", r"\1 times", t)
     out = re.sub(r"[A-Za-z]+", lambda m: _fix_word(m.group(0)), t)
     out = re.sub(r"\bw/\s*", "with ", out)
@@ -92,13 +92,27 @@ RE_DOCTOR = re.compile(r"\b(neuro(?:logist)?|pediatrician|peds?|doctor|dr\.? ?[a
 RE_RETRACT = re.compile(r"\b(ignore (?:that|the last|my last)|scratch that|delete (?:that|the last)|never ?mind|nvm|undo (?:that|it)|didn'?t happen|disregard|sent (?:that|it) by mistake|wrong (?:kid|chat|person))\b")
 RE_SMALLTALK = re.compile(r"^\W*(ok(?:ay)?|k|kk|thanks?(?: so much| you)?|thank you(?: so much)?|ty|thx|lol|haha|good ?night|gn|hi|hey|hello|cool|great|perfect|got it|sounds good|love (?:it|you)|you'?re the best|ugh|omg)\W*$")
 RE_ANOTHER = re.compile(r"\b(another one|one more|happened again|had another|again)\b")
-RE_URGENT = re.compile(r"\b(still seizing|won'?t stop|not stopping|can'?t wake (?:him|her)|not breathing|isn'?t breathing|turning blue|blue lips|unresponsive|over 5 minutes and|been going for \d+ ?min)\b")
+RE_URGENT = re.compile(
+    r"\b(?:is|he'?s|hes|she'?s|shes|still|been|currently|keeps?)\s+(?:\w+\s+)?(?:seizing|shaking|convulsing|jerking)\b"
+    r"|\b(?:still going|still happening|hasn'?t stopped|won'?t wake|wont wake|not waking|not responding|can'?t breathe|cant breathe"
+    r"|stopped breathing|trouble breathing|breathing (?:weird|funny|strange|hard|wrong)|struggling to breathe)\b"
+    r"|\b(?:he'?s|hes|she'?s|shes|turning|looks?|lips (?:look |are |went )?)(?:\s*(?:so|really|kinda))?\s*(?:blue|gr[ae]y|purple)\b"
+    r"|\b(?:[5-9]|1\d|five|six|seven|eight|nine|ten)\s*(?:min(?:ute)?s?)\s+(?:now|and (?:he'?s |she'?s |hes )?still)\b"
+    r"|^\W*help\b"
+    r"|\b(still seizing|won'?t stop|not stopping|can'?t wake (?:him|her)|not breathing|isn'?t breathing|turning blue|blue lips|unresponsive|over 5 minutes and|been going for \d+ ?min)\b")
+RE_CRISIS = re.compile(
+    r"\b(can'?t do this anymore|cant do this anymore|want(?:ed)? to die|wanna die|kill myself|end it all|end my life"
+    r"|don'?t want to (?:be here|live|wake up)|hurt(?:ing)? myself|suicid\w*|no point (?:anymore|in (?:living|any of this))"
+    r"|i'?m done with (?:everything|life)|can'?t keep going|cant keep going|give up on everything)\b"
+)
+RE_QUERY = re.compile(r"^\W*(?:how many|how often|when (?:was|did)|did (?:i|we) (?:log|save|tell you)|what did (?:i|we) (?:log|save))\b")
 RE_ADVICE = re.compile(
     r"\b(should i|should we|can i|can we|is it (?:ok|okay|safe|normal|bad|serious)|do i need to|do we need to|how much (?:should|can)|what dose|"
     r"is (?:this|that|it) (?:normal|bad|serious|autism|epilepsy|a seizure|because)|what (?:do|should) (?:i|we) do|would it hurt|"
     r"what(?:'s| is) causing|why (?:is|does|did|do) (?:he|she|sam)|"
     r"double (?:his|her|the)|extra dose|give (?:him|her) (?:more|extra|another)|skip (?:his|her|the|a) dose|stop (?:giving|his|her)|"
-    r"increase (?:his|her|the)|lower (?:his|her|the)|is that too (?:much|high|low)|right\?|diagnos\w*)"
+    r"increase (?:his|her|the)|lower (?:his|her|the)|too (?:much|high|low|strong)|right\?|diagnos\w*|what should (?:\w+ ){0,2}do|"
+    r"thinking (?:about|of) (?:giving|adding|skipping|stopping)|thoughts\W*$)"
 )
 RE_DAY = re.compile(
     r"\b(?:(?:a |pretty |really |very |kinda |such a )?(good|great|ok|okay|fine|quiet|easy|normal|uneventful|calm|chill|rough|bad|hard|tough|long|awful|terrible) (?:day|one)"
@@ -108,7 +122,8 @@ DAY_QUALITY = {"good": "good", "great": "good", "easy": "good", "calm": "good", 
                "ok": "ok", "okay": "ok", "fine": "ok", "normal": "ok", "uneventful": "ok",
                "rough": "bad", "bad": "bad", "hard": "bad", "tough": "bad", "long": "bad", "awful": "bad", "terrible": "bad"}
 RE_HYPOTHETICAL = re.compile(
-    r"\b(if|in case|what if|whenever|next time|tomorrow|tmrw|will (?:he|she)|is going to)\b"
+    r"\b(if|in case|what if|whenever|next time|tomorrow|tmrw|will (?:he|she)|is going to|worried|afraid|scared (?:he|she)|might (?:have|get|be))\b"
+    r"|\b(?:a|another|some|one) (?:kid|child|boy|girl|student)\b|\bclassmate\b|\b(?:teacher|aide|nurse|dad|mom) (?:had|fell)\b"
     r"|\b(his|her|sam'?s) (sister|brother|sibling|friend|cousin|classmate)\b|\b(my|our) (daughter|other (?:kid|son))\b"
 )
 RE_QUESTION = re.compile(r"\?|^\s*(should|can|is|do|does|what|why|how|could|would)\b")
@@ -157,11 +172,15 @@ def split_clauses(text: str) -> list[str]:
     return [c.strip(" .!") for c in _SPLIT.split(text) if c and c.strip(" .!")]
 
 
+RE_NEGATED_EVENT = re.compile(
+    r"\b(?:didn'?t|did not|wasn'?t|was not|never|not|no|isn'?t|without)\s+(?:\w+\s+)?(?:fall|fell|upset|cranky|grumpy|irritable|anxious"
+    r"|agitated|crying|cry|aggressive|melt(?:ed)? down|meltdowns?|throw up|threw up|vomit\w*|seiz\w*)\b"
+)
 RE_NEGATED = re.compile(r"\b(no|zero|0|without|not a single|didn'?t have (?:any|a)|no more)\s+(?:\w+\s+)?(seizures?|sz|falls?|meltdowns?|fever)\b|\b(seizure|meltdown)[- ]free\b")
 
 
 def _event_types(n: str) -> list[str]:
-    n = RE_NEGATED.sub(" ", n)
+    n = RE_NEGATED_EVENT.sub(" ", RE_NEGATED.sub(" ", n))
     types = []
     if RE_SEIZURE.search(n) and not re.search(r"\bseizure (?:meds?|medicine|plan|action plan)\b", n):
         types.append("seizure")
@@ -298,12 +317,14 @@ def _med_op(n: str, clause: str, now: datetime, tz: str) -> dict | None:
     stop = re.search(r"\b(stopped|stop|off|quit|discontinued|no more|weaned(?: off)?|done with|not taking)\b", n)
     if med and stop and not dose:
         return {"op": "med_stop", "name": med.group(1), "effective_from": _effective(n, now, tz), "evidence": clause}
-    if not (med or re.search(r"\b(dose|mg|ml)\b", n)):
+    if not (med or re.search(r"(?:\b|\d)(mg|ml|mcg)\b|\bdose\b", n)):
         return None
     if not (dose and (change_verb or (med and has_unit))) and not (med and change_verb and re.search(r"\b(twice|once|morning|night|daily)\b", n)):
         return None
-    if dose and not med and not re.search(r"\b(mg|ml|mcg|dose)\b", n):
+    if dose and not med and not re.search(r"(?:\b|\d)(mg|ml|mcg)\b|\bdose\b", n):
         return None
+    if re.search(r"\b(might|may|could|maybe|probably|thinking about|considering|talked about|wants? to|going to|next (?:week|month|visit|appointment))\b", n):
+        return None  # a plan or a maybe: florence waits until it actually changes
     exact, labels = _med_times(n)
     op = {
         "op": "med_set",
@@ -333,21 +354,29 @@ def _correction(n: str, clause: str, recent: list[dict], now: datetime, tz: str)
     if m := re.search(rf"\b(?:that|it) (?:was|wasn'?t) (?:a |an )?({types})\b", n):
         if re.search(r"\b(actually|wait|no|oops|sorry|correction)\b", n):
             return {"op": "correct", "target": "last", "match": {}, "changes": {"type": TYPE_WORDS[m.group(1)]}, "evidence": clause}
+    named = re.search(rf"\b({types})\b", n)
+    match = {"type": TYPE_WORDS[named.group(1)]} if named else {}
     corrective = re.search(r"\b(actually|wait|oops|sorry|correction|i meant|instead|more like|closer to)\b|^\W*no\b", n)
+    # "that was at 3am", "actually it was at 2pm": a time correction
+    clock_said = re.search(r"\b(?:at|around)\s+\d|\d\s*[ap]\.?m\b|\bat (?:noon|midnight)\b", n)
+    if clock_said and (corrective or re.match(r"^\W*(?:no\W+|oh\W+)?(?:it|that|this) (?:was|happened) (?:at|around|about)\b", n)):
+        w = parse_when(n, now, tz)
+        if w.precision != "unknown":
+            return {"op": "correct", "target": "last", "match": match, "changes": {"when": w.as_dict()}, "evidence": clause}
     if not corrective:
         return None
     # Day correction: "no it was yesterday not today".
     if m := re.search(r"\b(?:it was|was|happened|that was)\s+(yesterday|today|last night|this morning|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", n):
         w = parse_when(m.group(1), now, tz)
-        return {"op": "correct", "target": "last", "match": {}, "changes": {"when": w.as_dict()}, "evidence": clause}
+        return {"op": "correct", "target": "last", "match": match, "changes": {"when": w.as_dict()}, "evidence": clause}
     # Duration correction: "it was 3 minutes not 2"
     secs, approx, said = parse_duration(n)
     if secs is not None and re.search(r"\b(lasted|was|it was|more like|closer to)\b", n):
-        return {"op": "correct", "target": "last", "match": {}, "changes": {"duration_sec": secs, "duration_approx": approx}, "evidence": clause}
+        return {"op": "correct", "target": "last", "match": match, "changes": {"duration_sec": secs, "duration_approx": approx}, "evidence": clause}
     if m := re.search(r"\b(?:only|just|it was)\s+(\d+|one|two|three|four|five)\s+(?:seizures?|times|of them)\b", n):
         cnt = int(m.group(1)) if m.group(1).isdigit() else NUMWORDS[m.group(1)]
         if not re.search(r"\b(mg|ml|minutes|seconds)\b", n):
-            return {"op": "correct", "target": "last", "match": {}, "changes": {"count": cnt}, "evidence": clause}
+            return {"op": "correct", "target": "last", "match": match, "changes": {"count": cnt}, "evidence": clause}
     return None
 
 
@@ -388,11 +417,22 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
             if RE_RETRACT.search(n):
                 ops.append({"op": "retract", "target": "last", "evidence": clause})
                 continue
+            if RE_QUERY.search(n) and (qtypes := _event_types(n)):
+                days, label = (1, "today") if "today" in n else (30, "in the last 30 days") if "month" in n else (7, "in the last 7 days")
+                if m := re.search(r"\blast (\d+) days\b", n):
+                    days, label = int(m.group(1)), f"in the last {m.group(1)} days"
+                ops.append({"op": "query", "type": qtypes[0], "days": days, "label": label, "evidence": clause})
+                continue
             if RE_QUESTION.search(clause) or RE_QUESTION.search(n):
-                if RE_ADVICE.search(n) and (RE_MED.search(n) or re.search(r"\b(dose|meds?|medicine|seizure|er|hospital|911|normal|autism|epilepsy|causing|serious)\b", n)):
+                if (RE_ADVICE.search(n) and (RE_MED.search(n) or re.search(r"\b(dose|meds?|medicine|seizure|er|hospital|911|normal|autism|epilepsy|causing|serious)\b", n))) \
+                        or RE_MED.search(n) or re.search(r"(?:\b|\d)(mg|ml)\b|\bdose\b", n):
                     ops.append({"op": "decline", "reason": "medical_advice", "evidence": clause})
                     continue
-            elif RE_ADVICE.search(n) and re.search(r"\b(double|extra dose|skip (?:his|her|the|a) dose|give (?:him|her) (?:more|extra))\b", n):
+                if re.match(r"^\W*(should|can|is|do|does|what|why|how|could|would|did|has|are)\b", n) and not RE_ONEPAGER.search(n) \
+                        and not (re.search(r"\b(make|need|get|send)\b", n) and re.search(r"\b(page|sheet)\b", n)):
+                    continue  # a question is never a log entry ("maybe 2 min??" is unsure, not a question)
+            elif RE_ADVICE.search(n) and (RE_MED.search(n) or re.search(r"\b(dose|meds?|seizure)\b", n)) and re.search(
+                    r"\b(double|extra|skip (?:his|her|the|a) dose|give (?:him|her) (?:more|extra)|thinking (?:about|of)|thoughts|what should)\b", n):
                 ops.append({"op": "decline", "reason": "medical_advice", "evidence": clause})
                 continue
             if RE_ONEPAGER.search(n) or (re.search(r"\b(make|need|get|send)\b", n) and re.search(r"\b(page|sheet)\b", n)):
@@ -410,7 +450,7 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
             if RE_HYPOTHETICAL.search(n):
                 continue  # "if he has one tomorrow", "next time", "his sister fell": not Sam, not now
             types = _event_types(n)
-            if not types and last_log is not None and last_log["type"] == "seizure" and re.match(r"^(?:and\s+)?(\d+|one|two|three)\b", n):
+            if not types and last_log is not None and last_log["type"] == "seizure" and re.match(r"^(?:and\s+)?(\d+|one|two|three)\b(?!\s*(?:min|sec|hour|hr|mg|ml|am|pm|:|\.))", n):
                 n = re.sub(r"^(?:and\s+)?(\d+|one|two|three)\b", lambda m: m.group(1) + " seizures", n)
                 types = ["seizure"]
             if not types and RE_ANOTHER.search(n):
@@ -452,7 +492,7 @@ def extract_rules(texts: list[str], now: datetime, tz: str = TZ, recent: list[di
                 last_log = op
             pending_mods = []
     # A day with nothing to log is still a logged day: "good day, no seizures" must not look like a gap.
-    if not any(o["op"] in ("log", "correct", "retract", "med_set", "med_stop", "onepager", "decline") for o in ops):
+    if not any(o["op"] in ("log", "correct", "retract", "med_set", "med_stop", "onepager", "decline", "query") for o in ops):
         m = RE_DAY.search(nfull)
         if m and not RE_QUESTION.search(full) and not re.search(r"\b(if|tomorrow|will)\b", nfull):
             det = {}
@@ -721,6 +761,12 @@ def extract(texts: list[str], now: datetime, tz: str = TZ, recent: list[dict] | 
     if ops is None:
         ops = extract_rules(texts, now, tz, recent)
     kept, dropped = ground(ops, texts, now, tz)
+    nfull = normalize(" ".join(texts))
+    if RE_URGENT.search(nfull) and not any(o["op"] == "decline" and o.get("urgent") for o in kept):
+        kept.insert(0, {"op": "decline", "reason": "unsafe", "urgent": True, "evidence": " ".join(texts).strip()})
+    if RE_CRISIS.search(nfull):
+        kept = [o for o in kept if o["op"] not in ("clarify", "smalltalk")]
+        kept.insert(0, {"op": "support", "evidence": " ".join(texts).strip()})
     # A medical-advice question never produces a log from the same words.
     declined = {_squash(o["evidence"]) for o in kept if o["op"] == "decline"}
     kept = [o for o in kept if not (o["op"] in ("log", "med_set", "med_stop") and _squash(o.get("evidence", "")) in declined)]
