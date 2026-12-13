@@ -75,12 +75,14 @@ LLMs are good at (1) and quietly bad at (2): they fill blanks. So the design spl
 
 ```mermaid
 flowchart TD
+    Z[8:30pm, nothing logged today:<br/>florence asks how the day went] --> A
     A[Dana texts, maybe 5 messages in 10 seconds] --> B{Florence waits until she stops typing<br/>2.5 s quiet, 8 s max}
     B --> C{Is it an answer to<br/>Florence's open question?}
     C -- yes / tapback --> D[Resolve: confirm times, unit, dose given/missed, undo]
     C -- no --> E[Extract ops, then ground them in her words]
     E --> F{What kind?}
     F -- log --> G[Save entries, reply with exactly what was saved]
+    F -- quiet day --> Q[Save a day check-in, so the day counts as logged, not a gap]
     F -- correction --> H[New version, old one kept, reply shows both]
     F -- med change --> I[Save regimen, ask for anything missing:<br/>unit? times?]
     F -- medical question --> J[Don't answer. Save it as a question for the doctor]
@@ -88,7 +90,7 @@ flowchart TD
     F -- one-pager --> L[Build page, send link]
     F -- unclear --> M[Ask one short question]
     I --> N[Reminder at each dose time:<br/>'gave it' / 'missed it']
-    G & H & N --> O[(Versioned log)]
+    G & H & N & Q --> O[(Versioned log)]
     O --> L
 ```
 
@@ -142,7 +144,7 @@ flowchart LR
 
 The pipeline is `split bursts, extract ops, ground, apply, reply`. Two extractors share one contract ([docs/SPEC.md](docs/SPEC.md)):
 
-- **rules**: deterministic, offline, typo repair (`siezure`, `sezure`, `kepra`), clause splitting, negation (`no seizures` logs nothing).
+- **rules**: deterministic, offline, typo repair (`siezure`, `sezure`, `kepra`), clause splitting, negation (`didn't sleep well` is bad sleep, `no seizures` is not a seizure), and hypotheticals and other people (`if he has one tomorrow`, `his sister fell`) are never logged as Sam's events.
 - **Claude** (`claude-sonnet-5-5`, forced tool call): better at language it hasn't seen. It only proposes. It returns the *phrase* she used for time (`"at lunch"`), and our parser turns that into a range.
 
 Both go through `ground()`, which drops any op whose evidence isn't a quote from her messages, and any number (duration, count, dose, hours, temperature) that doesn't appear in that quote.
@@ -162,6 +164,10 @@ What the numbers say:
 - **v0 to v1 is mostly the same bug in different shapes: filling in.** `"had a seizure"` became `count: 1`, which nobody said. `"that was a fall, not a seizure"` got split at the comma into a new fall *and* a new seizure. Each fix was a rule about what not to infer.
 - **40/40 is overfit.** The held-out 14/30 is the real number for the rules. They miss new phrasings (`"a min and a half"`, dictation errors like `"kept her"` for keppra) and log less, but they rarely log *wrong*: 2 invented details on held-out, 0 safety failures. Failing closed is the right way to fail here.
 - **That's the case for the model.** The model handles the phrasing; the grounding check keeps its output honest. If Claude errors or times out, the rules take over, so Dana always gets an answer.
+
+### the daily log asks, and quiet days count
+
+At 8:30pm, if nothing has been logged today, Florence asks once: *how was sam's day? tell me anything worth saving: seizures, sleep, meals, mood. or just "quiet day".* If yesterday was empty too, it says so. A reply like `quiet day, no seizures` saves a **day check-in** entry, so that day shows up on the one-pager as logged (and "Dana said there were no seizures"), not as a blank. Without this, a family that only texts on bad days would look like it has nothing but bad days.
 
 ### corrections without losing history
 
@@ -194,6 +200,9 @@ It never says "better" or "improved". If either side has less than 60% of days l
 | spring forward (2:30am doesn't exist) | moved to 3:30am, once | `test_spring_forward_missing_time_still_fires` |
 | server down for a day | sends a late reminder only within 2 h; older slots are marked never-reminded, not spammed | `test_long_downtime_does_not_spam` |
 | "keppra in the morning" | proposes 8am but **doesn't remind until she confirms** | `test_unconfirmed_times_never_fire` |
+| dose change "starting tomorrow" | tonight's reminder keeps the old dose; the new one starts on its date | `test_future_dose_change_keeps_tonights_reminder` |
+| med added at 8:30am with an 8am dose | never asks about a dose from before she told us | `test_no_reminder_for_a_dose_before_she_told_us` |
+| evening check-in | 8:30pm, once per local day (a row per date), skipped if she already logged, never after 11pm | `test_checkin_once_a_day_only_if_nothing_logged` |
 
 ### imessage mechanics
 
