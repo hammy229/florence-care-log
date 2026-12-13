@@ -216,7 +216,10 @@ footer{{margin:26px 36px 0;padding:14px 0 28px;border-top:1px solid var(--rule);
 .cols{{display:grid;grid-template-columns:1fr 1fr;gap:0 32px}}
 @media print{{body{{background:#fff;font-size:12px}}.sheet{{margin:0;box-shadow:none;border-radius:0;max-width:none}}
  .band{{-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:18px 22px}}h1{{font-size:26px}}.stat b{{font-size:22px}}main{{padding:0 22px}}
- h2{{margin-top:12px;padding-top:8px}}li{{padding:5px 0}}footer{{margin:10px 22px 0}}}}
+ h2{{margin-top:10px;padding-top:6px}}li{{padding:3px 0}}footer{{margin:8px 22px 0;font-size:10px}}
+ svg{{max-height:125px}}.sd{{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}}
+ .band{{padding:14px 22px}}.sub{{margin-top:2px}}.stats{{margin-top:10px}}.quote{{font-size:12px}}.recent{{columns:2;column-gap:28px}}.recent li{{break-inside:avoid}}
+ .sheet{{break-inside:auto;zoom:.9}}@page{{size:letter;margin:10mm}}}}
 @media (max-width:640px){{.sheet{{margin:0;border-radius:0}}.band,main{{padding-left:20px;padding-right:20px}}footer{{margin:20px}}h1{{font-size:32px}}.cols{{grid-template-columns:1fr}}}}
 </style></head><body><div class="sheet">
 <header class="band">
@@ -234,10 +237,10 @@ footer{{margin:26px 36px 0;padding:14px 0 28px;border-top:1px solid var(--rule);
 <h2>Medication changes and seizures</h2><ul>{changes}</ul>
 <h2>Seizures per week</h2>{_bars_svg(a['weeks'], a['changes'], a['start'])}
 <p class="muted">{a['with_duration']} of {a['sz_entries']} seizure entries have a length. {gap_days} days have no log, and they are left blank, not counted as zero.{f" On {a['said_no_seizures']} day{'s' if a['said_no_seizures'] != 1 else ''} Dana said there were no seizures." if a['said_no_seizures'] else ''}</p>
-<h2>Last 2 weeks, in Dana's words</h2><ul>{notable}</ul>
-<h2>Sleep and doses, last 2 weeks</h2><ul><li>Sleep: {e(sleep_line)}</li><li>Doses: {e(dose_line)}</li></ul>
+<h2>Last 2 weeks, in Dana's words</h2><ul class="recent">{notable}</ul>
+<h2>Sleep and doses, last 2 weeks</h2><ul class="sd"><li>Sleep: {e(sleep_line)}</li><li>Doses: {e(dose_line)}</li></ul>
 </main><footer>Every number here is a count of what Dana logged by text. It is not a diagnosis or medical advice.
-{f"{a['corrected']} entries were corrected by Dana; this page shows the corrected versions." if a['corrected'] else ''}
+{f"{a['corrected']} entr{'y was' if a['corrected'] == 1 else 'ies were'} corrected by Dana; this page shows the corrected versions." if a['corrected'] else ''}
 Made {e(_fmt(a['today']))}.</footer>
 </div></body></html>"""
 
