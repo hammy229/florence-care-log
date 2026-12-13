@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#112e4c" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1a28" media="(prefers-color-scheme: dark)">
+  <title>florence</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#composer-input">Skip to message box</a>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="title-block">
+        <h1 class="title">florence</h1>
+        <p class="subtitle">Sam's care log</p>
+      </div>
+      <div class="top-actions">
+        <div class="text-size" role="group" aria-label="Text size">
+          <button type="button" class="icon-btn" id="text-smaller" aria-label="Smaller text">A<span aria-hidden="true">-</span></button>
+          <button type="button" class="icon-btn big-a" id="text-bigger" aria-label="Larger text">A<span aria-hidden="true">+</span></button>
+        </div>
+        <button type="button" class="pill-btn" id="open-log" aria-haspopup="dialog">Log</button>
+      </div>
+    </header>
+
+    <main class="thread-wrap" id="thread-wrap">
+      <div id="thread" class="thread" role="log" aria-live="off" aria-label="Messages with florence"></div>
+      <div id="typing" class="typing-row" hidden>
+        <div class="bubble from-florence typing-bubble" aria-hidden="true">
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Announces new florence messages to screen readers (Dana's own messages are not re-read). -->
+    <div id="announcer" class="sr-only" aria-live="polite" aria-atomic="false"></div>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <div id="attach-preview" class="attach-preview" hidden>
+        <img id="attach-img" alt="Photo to send">
+        <button type="button" class="icon-btn small" id="attach-remove" aria-label="Remove photo">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+        </button>
+      </div>
+      <div class="composer-row">
+        <label class="icon-btn attach-btn" for="photo-input" title="Add a photo">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.7l1.3-2h5l1.3 2h1.7A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12.5" r="3.3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          <span class="sr-only">Add a photo</span>
+        </label>
+        <input type="file" id="photo-input" accept="image/*" class="sr-only" tabindex="-1">
+        <label for="composer-input" class="sr-only">Message to florence</label>
+        <textarea id="composer-input" rows="1" placeholder="Text florence…" enterkeyhint="send"></textarea>
+        <button type="submit" class="send-btn" id="send-btn" aria-label="Send">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="footer-row">
+        <span id="conn-note" class="conn-note" role="status"></span>
+        <button type="button" class="demo-link" id="open-demo" aria-haspopup="dialog">Demo</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Tapback bar (positioned near the bubble) -->
+  <div id="tapback" class="tapback" role="toolbar" aria-label="React to message" hidden></div>
+
+  <!-- Log drawer -->
+  <dialog id="log-dialog" class="drawer" aria-labelledby="log-title">
+    <div class="drawer-head">
+      <h2 id="log-title">Sam's log</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close log">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="log-body">
+      <p class="muted">Loading…</p>
+    </div>
+  </dialog>
+
+  <!-- Demo panel -->
+  <dialog id="demo-dialog" class="drawer demo" aria-labelledby="demo-title">
+    <div class="drawer-head">
+      <h2 id="demo-title">Demo tools</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close demo tools">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body demo-body">
+      <button type="button" class="wide-btn" id="demo-seed">Load 6 weeks of sample history</button>
+      <button type="button" class="wide-btn" id="demo-reset">Reset</button>
+      <div class="clock-row">
+        <label for="demo-clock">Clock</label>
+        <input type="datetime-local" id="demo-clock">
+        <div class="clock-btns">
+          <button type="button" class="wide-btn" id="demo-set-clock">Set clock</button>
+          <button type="button" class="wide-btn" id="demo-real-time">Real time</button>
+        </div>
+      </div>
+      <button type="button" class="wide-btn" id="demo-tick">Run reminders</button>
+      <p id="demo-status" class="muted" role="status"></p>
+    </div>
+  </dialog>
+
+  <script src="./app.js"></script>
+</body>
+</html>
