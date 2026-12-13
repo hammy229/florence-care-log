@@ -15,8 +15,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -27,6 +27,10 @@ log = logging.getLogger("florence")
 WEB = Path(__file__).resolve().parents[2] / "web"
 MAX_TEXT = 4000
 MAX_IMAGE_BYTES = 3_000_000
+MAX_BODY_BYTES = 5_000_000
+MAX_MESSAGES = 5000
+THREAD_PAGE = 300
+MAGIC = {"jpeg": (b"\xff\xd8\xff",), "png": (b"\x89PNG\r\n\x1a\n",), "webp": (b"RIFF",)}
 ADMIN_ENABLED = os.environ.get("FLORENCE_ADMIN", "1") == "1"
 
 
@@ -34,7 +38,7 @@ class MessageIn(BaseModel):
     client_msg_id: str | None = Field(default=None, max_length=100)
     kind: str = Field(default="text", pattern="^(text|photo)$")
     body: str = Field(default="", max_length=MAX_TEXT)
-    image_b64: str | None = None
+    image_b64: str | None = Field(default=None, max_length=4_200_000)
 
 
 class ReactionIn(BaseModel):
@@ -71,7 +75,28 @@ async def lifespan(app: FastAPI):
         task.cancel()
 
 
-app = FastAPI(title="florence", lifespan=lifespan)
+app = FastAPI(title="florence", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+CSP_APP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+           "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+CSP_PAGE = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'"
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    size = request.headers.get("content-length")
+    if size and size.isdigit() and int(size) > MAX_BODY_BYTES:
+        return JSONResponse({"error": "too large"}, status_code=413)
+    resp: Response = await call_next(request)
+    path = request.url.path
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    resp.headers["Content-Security-Policy"] = CSP_PAGE if path.startswith("/onepager/") else CSP_APP
+    if path.startswith(("/api/", "/onepager/")):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.post("/api/messages")
@@ -79,14 +104,22 @@ def post_message(m: MessageIn):
     body = m.body.strip()
     meta = {}
     if m.kind == "photo":
-        if not m.image_b64 or not re.match(r"^data:image/(jpeg|png|webp);base64,", m.image_b64):
+        mt = re.match(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$", m.image_b64 or "")
+        if not mt:
             raise HTTPException(400, "photo must be a jpeg/png/webp data url")
-        raw = base64.b64decode(m.image_b64.split(",", 1)[1] + "==", validate=False)
+        try:
+            raw = base64.b64decode(mt.group(2), validate=True)
+        except ValueError:
+            raise HTTPException(400, "photo is not valid base64") from None
         if len(raw) > MAX_IMAGE_BYTES:
             raise HTTPException(413, "photo too large")
-        meta["image_url"] = m.image_b64
+        if not raw.startswith(MAGIC[mt.group(1)]) or (mt.group(1) == "webp" and raw[8:12] != b"WEBP"):
+            raise HTTPException(400, "that file isn't the image type it says it is")
+        meta["image_b64"] = m.image_b64
     elif not body:
         raise HTTPException(400, "empty message")
+    if db.conn().execute("SELECT COUNT(*) n FROM messages").fetchone()["n"] >= MAX_MESSAGES:
+        raise HTTPException(429, "this demo thread is full; reset it from the demo panel")
     mid, dup = store.add_message("in", body, kind=m.kind, meta=meta, client_msg_id=m.client_msg_id, status="delivered")
     return {"message_id": mid, "duplicate": dup}
 
@@ -113,7 +146,24 @@ def react(r: ReactionIn):
 def thread(after: int = 0):
     if os.environ.get("FLORENCE_BACKGROUND", "1") != "1":
         tick_all()  # serverless: the poll is the clock
-    return {"messages": store.list_messages(after), "typing": agent.is_busy()}
+    if after == 0:  # first load: the latest page, not the whole history
+        top = db.conn().execute("SELECT COALESCE(MAX(id), 0) m FROM messages").fetchone()["m"]
+        after = max(0, top - THREAD_PAGE)
+    msgs = store.list_messages(after, limit=THREAD_PAGE)
+    for m in msgs:  # photos are fetched separately so every poll stays small
+        if m["meta"].pop("image_b64", None):
+            m["meta"]["image_url"] = f"/api/media/{m['id']}"
+    return {"messages": msgs, "typing": agent.is_busy()}
+
+
+@app.get("/api/media/{mid}")
+def media(mid: int):
+    m = store.get_message(mid)
+    data = (m or {}).get("meta", {}).get("image_b64")
+    mt = re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", data or "")
+    if not mt:
+        raise HTTPException(404, "not found")
+    return Response(base64.b64decode(mt.group(2)), media_type=mt.group(1))
 
 
 @app.get("/api/log")
@@ -142,35 +192,51 @@ def onepager(pid: str):
     return HTMLResponse(page)
 
 
-def _admin():
+def _admin(request: Request):
+    """Demo controls are open on purpose (testers move the clock), but need a custom header,
+    which a cross-site form or no-cors fetch can't send. That blocks CSRF from other pages."""
     if not ADMIN_ENABLED:
         raise HTTPException(403, "admin disabled")
+    if request.headers.get("x-florence-demo") != "1":
+        raise HTTPException(403, "demo header missing")
 
 
 @app.post("/api/admin/clock")
-def set_clock(c: ClockIn):
-    _admin()
-    clock.set_now(datetime.fromisoformat(c.now.replace("Z", "+00:00")) if c.now else None)
+def set_clock(c: ClockIn, request: Request):
+    _admin(request)
+    if c.now:
+        try:
+            t = datetime.fromisoformat(c.now.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(400, "not a date") from None
+        if t.tzinfo is None:
+            raise HTTPException(400, "include a time zone")
+        real = datetime.now(t.tzinfo)
+        if abs((t - real).days) > 730:
+            raise HTTPException(400, "keep the demo clock within 2 years of today")
+        clock.set_now(t)
+    else:
+        clock.set_now(None)
     return {"now": clock.iso(clock.now())}
 
 
 @app.post("/api/admin/tick")
-def admin_tick():
-    _admin()
+def admin_tick(request: Request):
+    _admin(request)
     agent.process_due(force=True)
     return {"sent": scheduler.tick()}
 
 
 @app.post("/api/admin/reset")
-def admin_reset():
-    _admin()
+def admin_reset(request: Request):
+    _admin(request)
     db.reset()
     return {"ok": True}
 
 
 @app.post("/api/admin/seed")
-def admin_seed():
-    _admin()
+def admin_seed(request: Request):
+    _admin(request)
     db.reset()
     return seed()
 

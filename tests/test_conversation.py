@@ -86,9 +86,34 @@ def test_thumbs_up_tapback_answers_question(client):
 
 
 def test_onepager_link(client):
-    client.post("/api/admin/seed")
+    client.post("/api/admin/seed", headers={"x-florence-demo": "1"})
     send(client, "can u make me a one pager for the neuro on friday")
     msg = [m for m in client.get("/api/thread").json()["messages"] if m["direction"] == "out"][-1]
     assert msg["meta"]["link"].startswith("/onepager/")
     page = client.get(msg["meta"]["link"]).text
     assert "Questions to ask" in page and "diagnosis" in page
+
+
+def test_admin_needs_demo_header(client):
+    assert client.post("/api/admin/reset").status_code == 403
+    assert client.post("/api/admin/reset", headers={"x-florence-demo": "1"}).status_code == 200
+
+
+def test_bad_clock_is_400_not_500(client):
+    h = {"x-florence-demo": "1"}
+    assert client.post("/api/admin/clock", json={"now": "garbage"}, headers=h).status_code == 400
+    assert client.post("/api/admin/clock", json={"now": "0001-01-01T00:00:00Z"}, headers=h).status_code == 400
+
+
+def test_fake_image_is_rejected(client):
+    r = client.post("/api/messages", json={"kind": "photo", "image_b64": "data:image/png;base64,PHN2Zz48L3N2Zz4="})
+    assert r.status_code == 400
+
+
+def test_thread_does_not_inline_photos(client):
+    import base64
+    png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 100).decode()
+    mid = client.post("/api/messages", json={"kind": "photo", "image_b64": png}).json()["message_id"]
+    m = [x for x in client.get("/api/thread").json()["messages"] if x["id"] == mid][0]
+    assert m["meta"]["image_url"] == f"/api/media/{mid}"
+    assert client.get(m["meta"]["image_url"]).content.startswith(b"\x89PNG")
