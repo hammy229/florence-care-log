@@ -82,11 +82,13 @@ def analyze(today: date) -> dict:
     long_sz = [e for e in in_win if e["type"] == "seizure" and (e["details"].get("duration_sec") or 0) >= 300]
     sleep = [e for e in in_win if e["type"] == "sleep" and _ld(e["when"]["start"]) >= recent_cut]
     corrected = conn().execute(
-        "SELECT COUNT(DISTINCT entry_id) n FROM entries WHERE version > 1 AND start_utc >= ?",
+        "SELECT COUNT(DISTINCT entry_id) n FROM entries WHERE version > 1 AND status = 'active' "
+        "AND change_reason IS NOT NULL AND change_reason != 'undo' AND start_utc >= ?",
         (clock.iso(datetime.combine(start, datetime.min.time(), ZoneInfo(TZ))),)).fetchone()["n"]
     now = clock.now()
     doses = conn().execute(
-        "SELECT status, COUNT(*) n FROM dose_slots WHERE local_date >= ? AND scheduled_utc <= ? GROUP BY status",
+        "SELECT status, COUNT(*) n FROM dose_slots WHERE local_date >= ? AND scheduled_utc <= ? "
+        "AND (reminded_at IS NULL OR reminded_at NOT LIKE 'never:%') GROUP BY status",
         (recent_cut.isoformat(), clock.iso(now))).fetchall()
     dose_counts = {r["status"]: r["n"] for r in doses}
     questions = [e for e in store.active_entries(types=("question",))]

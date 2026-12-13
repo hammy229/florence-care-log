@@ -33,17 +33,20 @@ def ensure_slots(now: datetime | None = None, tz: str = TZ) -> int:
     zone = ZoneInfo(tz)
     today = now.astimezone(zone).date()
     created = 0
-    for m in store.active_meds():
-        if not m["times_confirmed"]:
-            continue
-        eff = date.fromisoformat(m["effective_from"])
+    for med_id in {m["med_id"] for m in store.med_history()}:
+        versions = store.med_history(med_id)  # newest first
+        first_created = min(datetime.fromisoformat(v["created_at"]) for v in versions)
         for offset in (-1, 0, 1):
             d = today + timedelta(days=offset)
-            if d < eff:
+            # The newest version already in effect that day decides that day's doses.
+            m = next((v for v in versions if date.fromisoformat(v["effective_from"]) <= d), None)
+            if not m or m["status"] == "stopped" or not m["times_confirmed"]:
                 continue
             for hhmm in m["times_local"]:
                 h, mi = int(hhmm[:2]), int(hhmm[3:])
                 when = local_dt(d, h + mi / 60, zone)
+                if when < first_created:
+                    continue  # a dose from before she told us about the med: never ask about it
                 with tx() as c:
                     cur = c.execute(
                         "INSERT INTO dose_slots (slot_key, med_id, med_version, local_date, local_time, scheduled_utc) "
@@ -82,7 +85,12 @@ def tick(now: datetime | None = None) -> list[str]:
         body = f"time for sam's {describe_med({**med, 'times_local': []})} ({when})."
         if late > timedelta(minutes=10):
             body = f"sorry this is late: sam's {describe_med({**med, 'times_local': []})} was due at {when}. did he get it?"
-        mid = store.say(body, quick_replies=["gave it", "missed it"], slot_key=s["slot_key"])
+        try:
+            mid = store.say(body, quick_replies=["gave it", "missed it"], slot_key=s["slot_key"])
+        except Exception:
+            with tx() as c:  # couldn't send: release the claim so the next tick retries
+                c.execute("UPDATE dose_slots SET reminded_at = NULL WHERE slot_key = ?", (s["slot_key"],))
+            raise
         with tx() as c:
             c.execute("UPDATE dose_slots SET reminder_message_id = ? WHERE slot_key = ?", (mid, s["slot_key"]))
         store.add_pending("dose", {"slot_key": s["slot_key"]}, mid)
