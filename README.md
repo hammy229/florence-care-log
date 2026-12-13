@@ -4,7 +4,7 @@
 
 Interface: texting (●). Workflow: the one-pager for the doctor (●), going deep on its hard parts: corrections that keep history, a before/after against med changes that only says what the data supports, and reminders that fire once across restarts and daylight saving.
 
-**Live demo: https://13-185-36-7.sslip.io/** (made-up data; tap **Demo** at the bottom to load history or move the clock. Anyone with the link shares one thread, so reset it if someone else got there first.)
+**Live demo: https://13-185-36-7.sslip.io/** (made-up data. Every browser gets its own private copy of Sam's family with 6 weeks of history, so you can each try to break it without seeing each other's texts. Tap **Demo tools** at the bottom to reset your copy or move its clock.)
 
 <p>
 <img src="docs/screenshots/thread.png" width="24%" alt="Thread: Dana logs a seizure and asks for a one-pager">
@@ -229,7 +229,7 @@ Cases I know break it, and what I'd do about each:
 3. **Am/pm guessed for "around 3"** (picks the most recent 3 o'clock, marked approx). If she means 3am, it's wrong. *Fix:* ask when both readings are within the last 24 h and the event type makes both plausible.
 4. **One open question at a time.** If Florence asks "is that 3 mg?" and Dana texts something new instead, the question is dropped. *Fix:* a small question queue, re-asked later.
 5. **Photos aren't read.** Florence acknowledges them and asks what they show. *Fix:* vision extraction behind the same grounding rule (the quote becomes a cropped region of the image), never filling a field it isn't sure of.
-6. **Single user, no auth.** The demo is one family, and the demo controls are open so testers can move the clock. *Fix:* per-family threads keyed by phone number, signed links for one-pagers, admin behind a token.
+6. **Demo families are keyed by a browser cookie, not a person.** Each browser gets its own SQLite file and its own fake clock, and the demo controls only touch that copy. A one-pager link opened in another browser won't load, and clearing cookies starts a new family. *Fix:* real accounts keyed by phone number, signed one-pager links, admin behind a token, Postgres with a family_id on every row.
 7. **The one-pager is a snapshot.** A correction made after it's sent isn't reflected in the old link. *Fix:* render live from the log with a "made on" stamp, or invalidate old links.
 8. **SQLite, one process.** Fine for a family, not for a product. *Fix:* Postgres with the same versioned schema (the SQL is written to port: `RETURNING`, `ON CONFLICT`).
 9. **Emergency and crisis detection are phrase lists.** They run on every message, on both extractors, and fail toward 911 / 988, but a new way of saying "he's still seizing" can slip by. *Fix:* a small classifier trained on these cases plus the model's own `urgent` flag, both able to trigger, neither able to cancel.
