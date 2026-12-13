@@ -245,6 +245,7 @@ def set_med(op: dict, source_ids: list[int]) -> tuple[dict | None, dict]:
             times, confirmed = prev["times_local"], prev["times_confirmed"]
         else:
             times, confirmed = [], False
+    times = _valid_times(times)
     dose = op.get("dose_amount") if op.get("dose_amount") is not None else (prev["dose_amount"] if prev else None)
     unit = op.get("dose_unit") or (prev["dose_unit"] if prev and op.get("dose_amount") in (None, prev["dose_amount"]) else None)
     if prev and not op.get("dose_unit") and op.get("dose_amount") is not None and prev["dose_unit"]:
@@ -261,10 +262,21 @@ def set_med(op: dict, source_ids: list[int]) -> tuple[dict | None, dict]:
             (mid, ver, name, dose, unit, dumps(times), 1 if confirmed else 0, op["effective_from"], "active",
              op["evidence"], dumps(source_ids), clock.iso(clock.now())),
         )
-        # Future reminders for the old version are dropped; the scheduler recreates them from the new one.
-        c.execute("DELETE FROM dose_slots WHERE med_id = ? AND reminded_at IS NULL AND scheduled_utc > ?",
-                  (mid, clock.iso(clock.now())))
+        # Unsent reminders from the new effective date on are rebuilt from the new version.
+        # Doses before that date keep the old version's schedule.
+        c.execute("DELETE FROM dose_slots WHERE med_id = ? AND reminded_at IS NULL AND scheduled_utc > ? AND local_date >= ?",
+                  (mid, clock.iso(clock.now()), op["effective_from"]))
     return prev, med_history(mid)[0]
+
+
+def _valid_times(times: list[str] | None) -> list[str]:
+    import re as _re
+    out = []
+    for t in times or []:
+        m = _re.fullmatch(r"(\d{1,2}):(\d{2})", str(t).strip())
+        if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+            out.append(f"{int(m.group(1)):02d}:{m.group(2)}")
+    return sorted(set(out))
 
 
 def update_med_fields(med_id: str, *, times: list[str] | None = None, confirmed: bool | None = None,
@@ -303,6 +315,21 @@ def stop_med(op: dict, source_ids: list[int]) -> dict | None:
 # ---------------------------------------------------------------- pending questions
 
 
+PENDING_TTL_HOURS = {"dose": 6}
+
+
+def open_pendings() -> list[dict]:
+    """Open questions, newest first. Older than their TTL (default 3 h) don't count anymore."""
+    from datetime import timedelta
+    out = []
+    for r in conn().execute("SELECT * FROM pending WHERE resolved_at IS NULL ORDER BY id DESC").fetchall():
+        age = clock.now() - datetime.fromisoformat(r["created_at"])
+        if age <= timedelta(hours=PENDING_TTL_HOURS.get(r["kind"], 3)):
+            out.append({"id": r["id"], "kind": r["kind"], "payload": loads(r["payload"]),
+                        "question_message_id": r["question_message_id"], "created_at": r["created_at"]})
+    return out
+
+
 def open_pending() -> dict | None:
     r = conn().execute("SELECT * FROM pending WHERE resolved_at IS NULL ORDER BY id DESC LIMIT 1").fetchone()
     return {"id": r["id"], "kind": r["kind"], "payload": loads(r["payload"]), "question_message_id": r["question_message_id"],
@@ -316,9 +343,13 @@ def pending_for_message(mid: int) -> dict | None:
 
 def add_pending(kind: str, payload: dict, question_message_id: int) -> None:
     with tx() as c:
-        # One open question at a time: asking something new closes the old one unanswered.
-        c.execute("UPDATE pending SET resolved_at = ?, resolution = 'superseded' WHERE resolved_at IS NULL",
-                  (clock.iso(clock.now()),))
+        # A new question replaces an open one of the same kind; a dose reminder never wipes out "what time?".
+        if kind == "dose":
+            c.execute("UPDATE pending SET resolved_at = ?, resolution = 'superseded' WHERE resolved_at IS NULL "
+                      "AND kind = 'dose' AND payload = ?", (clock.iso(clock.now()), dumps(payload)))
+        else:
+            c.execute("UPDATE pending SET resolved_at = ?, resolution = 'superseded' WHERE resolved_at IS NULL "
+                      "AND kind != 'dose'", (clock.iso(clock.now()),))
         c.execute("INSERT INTO pending (kind, payload, question_message_id, created_at) VALUES (?,?,?,?)",
                   (kind, dumps(payload), question_message_id, clock.iso(clock.now())))
 

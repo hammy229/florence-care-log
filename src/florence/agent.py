@@ -106,15 +106,12 @@ def process_due(force: bool = False) -> bool:
         quiet = now - max(max(walls), typing) >= QUIET_SECONDS
         waited = now - min(walls) >= MAX_WAIT_SECONDS
         if force or quiet or waited:
-            ids = [r["id"] for r in rows]
-            with tx() as c:
-                cur = c.execute(f"UPDATE messages SET processed = 1 WHERE id IN ({','.join('?' * len(ids))}) AND processed = 0", ids)
-                claimed = cur.rowcount == len(ids)
-                if not claimed:  # someone else is answering this burst; undo our partial claim
-                    raise_rollback = True
-                else:
-                    raise_rollback = False
-            if not raise_rollback:
+            with tx() as c:  # re-read and claim under one lock, so two workers can't split a burst
+                rows = c.execute("SELECT * FROM messages WHERE direction = 'in' AND processed = 0 ORDER BY id").fetchall()
+                ids = [r["id"] for r in rows]
+                if ids:
+                    c.execute(f"UPDATE messages SET processed = 1 WHERE id IN ({','.join('?' * len(ids))})", ids)
+            if ids:
                 try:
                     handle_burst([store.message_row(r) for r in rows])
                 except Exception:
@@ -137,7 +134,7 @@ def is_busy() -> bool:
 
 def handle_burst(msgs: list[dict]) -> None:
     now = clock.now()
-    texts = [m["body"] for m in msgs if m["kind"] == "text" and m["body"].strip()]
+    texts = [m["body"] for m in msgs if m["body"].strip()]
     ids = [m["id"] for m in msgs]
     photos = [m for m in msgs if m["kind"] == "photo"]
 
@@ -146,9 +143,10 @@ def handle_burst(msgs: list[dict]) -> None:
         return
 
     # 1. Is this an answer to something florence just asked?
-    pending = store.open_pending()
-    if pending and len(texts) == 1 and resolve_with_text(pending, texts[0], ids):
-        return
+    if len(texts) == 1 and is_short_answer(texts[0]):
+        for pending in store.open_pendings():
+            if resolve_with_text(pending, texts[0], ids):
+                return
     if len(texts) == 1 and RE_UNDO.match(texts[0].lower()):
         if not undo_last(ids):
             store.say("there's nothing for me to undo.")
@@ -284,9 +282,17 @@ def med_follow_up(m: dict) -> tuple | None:
 # ---------------------------------------------------------------- answers to questions
 
 
+def is_short_answer(text: str) -> bool:
+    """'yes', 'gave it', '7:30pm', 'a seizure'. Anything longer is a new message, not an answer:
+    'right after dinner he had a seizure' must never mark a dose as given."""
+    return len(normalize(text).split()) <= 4
+
+
 def resolve_with_text(p: dict, text: str, ids: list[int]) -> bool:
     t = normalize(text).strip()
     kind, pl = p["kind"], p["payload"]
+    if not is_short_answer(t):
+        return False
     yes, no = bool(RE_YES.match(t)), bool(RE_NO.match(t))
 
     if kind in ("confirm_med_times", "ask_med_times"):
@@ -340,7 +346,7 @@ def resolve_with_text(p: dict, text: str, ids: list[int]) -> bool:
             return True
         return False
     if kind == "dose":
-        if yes or re.search(r"\b(gave|given|took|taken)\b", t):
+        if yes or re.fullmatch(r"\W*(?:i |we )?(?:gave(?: it| him| her)?|given|took(?: it)?|taken|he had it|she had it)\W*", t):
             return _resolve_dose(p, "taken", text)
         if no:
             return _resolve_dose(p, "missed", text)
@@ -393,11 +399,7 @@ def _resolve_dose(p: dict, status: str, text: str) -> bool:
 
 def undo_last(ids: list[int]) -> bool:
     last = store.kv_get("last_action") or {}
-    if last.get("kind") == "retracted":
-        eids = last["entry_ids"]
-    else:
-        r = conn().execute("SELECT entry_id FROM entries WHERE status = 'retracted' ORDER BY row_id DESC LIMIT 1").fetchone()
-        eids = [r["entry_id"]] if r else []
+    eids = last["entry_ids"] if last.get("kind") == "retracted" else []
     back = [e for e in (store.restore_entry(eid, ids) for eid in eids) if e]
     if not back:
         return False
@@ -422,6 +424,10 @@ def handle_reaction(message_id: int, reaction: str) -> None:
             resolve_with_text(p, "no", [])
         elif reaction == "question":
             store.say("you can answer with yes or no, or just type it out.")
+        return
+    slot = (msg.get("meta") or {}).get("slot_key")
+    if slot and reaction in ("like", "love", "dislike"):
+        _resolve_dose({"id": -1, "payload": {"slot_key": slot}}, "taken" if reaction != "dislike" else "missed", "")
         return
     entry_ids = (msg.get("meta") or {}).get("entry_ids")
     if reaction == "dislike" and entry_ids:
