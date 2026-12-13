@@ -1,7 +1,7 @@
 [project]
 name = "florence"
 version = "0.1.0"
-description = "Add your description here"
+description = "florence: daily log and doctor one-pager over text"
 authors = [
     { name = "Arham Doshi", email = "doshi.arham22@gmail.com" }
 ]
@@ -13,6 +13,9 @@ dependencies = [
     "uvicorn[standard]>=0.56.0",
 ]
 
+[project.scripts]
+florence = "florence.server:main"
+
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
 build-backend = "uv_build"
@@ -22,3 +25,7 @@ dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
