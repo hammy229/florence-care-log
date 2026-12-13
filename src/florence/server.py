@@ -11,6 +11,7 @@ import contextlib
 import logging
 import os
 import re
+import secrets
 import time
 from datetime import datetime
 from pathlib import Path
@@ -56,6 +57,25 @@ def tick_all() -> None:
     scheduler.checkin()
 
 
+def multi() -> bool:
+    return os.environ.get("FLORENCE_MULTI", "1") == "1"
+
+
+def tick_everyone() -> None:
+    """Background loop: the default family, then every demo family, each in its own context."""
+    tick_all()
+    if not multi():
+        return
+    for fid in db.open_families():
+        token = db.family.set(fid)
+        try:
+            tick_all()
+        except Exception:
+            log.exception("tick failed for a family")
+        finally:
+            db.family.reset(token)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     db.connect()
@@ -64,7 +84,7 @@ async def lifespan(app: FastAPI):
     async def loop():
         while not stop.is_set():
             try:
-                await asyncio.to_thread(tick_all)
+                await asyncio.to_thread(tick_everyone)
             except Exception:
                 log.exception("background tick failed")
             await asyncio.sleep(1.0)
@@ -83,13 +103,42 @@ CSP_APP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; sc
 CSP_PAGE = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'"
 
 
+COOKIE = "florence_family"
+
+
+def _seed_new_family() -> None:
+    if not store.list_messages():
+        seed()
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     size = request.headers.get("content-length")
     if size and size.isdigit() and int(size) > MAX_BODY_BYTES:
         return JSONResponse({"error": "too large"}, status_code=413)
-    resp: Response = await call_next(request)
     path = request.url.path
+    # Each browser gets its own copy of the demo family, so testers never see or reset each other's thread.
+    # Opening the page makes one; API calls without the cookie (scripts, curl) use the default family.
+    new_fid, token = None, None
+    if multi():
+        fid = request.cookies.get(COOKIE, "")
+        opened = db.open_family(fid) if fid else None
+        if opened is None and path == "/":
+            new_fid = secrets.token_hex(8)
+            opened = db.open_family(new_fid)
+            fid = new_fid if opened else None
+        if opened:
+            token = db.family.set(fid)
+            if opened[1]:
+                await asyncio.to_thread(_seed_new_family)
+    try:
+        resp: Response = await call_next(request)
+    finally:
+        if token is not None:
+            db.family.reset(token)
+    if new_fid and fid == new_fid:
+        resp.set_cookie(COOKIE, new_fid, max_age=60 * 60 * 24 * 30, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["X-Frame-Options"] = "DENY"
