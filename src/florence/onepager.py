@@ -167,7 +167,7 @@ def render(a: dict, visit: date | None, doctor: str | None) -> str:
     e = html.escape
     title = f"Sam's one-pager{' for the ' + e(doctor) if doctor else ''}"
     visit_s = f"Visit: {_fmt(visit)}" if visit else "Visit date not given"
-    meds = "".join(f"<li>{e(describe_med(m))} <span class='muted'>(since {e(m['effective_from'])})</span></li>" for m in a["meds"]) or "<li class='muted'>No medications logged.</li>"
+    meds = "".join(f"<li>{e(describe_med(m))} <span class='muted'>(since {e(_fmt(date.fromisoformat(m['effective_from'])))})</span></li>" for m in a["meds"]) or "<li class='muted'>No medications logged.</li>"
     changes = "".join(f"<li>{e(compare_sentence(c))}</li>" for c in a["changes"]) or "<li class='muted'>No medication changes in this window.</li>"
     notable = "".join(
         f"<li><b>{e(_fmt(_ld(n['when']['start'])))}</b> {e(describe(n).split(', ', 2)[0])}"
@@ -204,7 +204,7 @@ footer{{margin-top:28px;padding-top:12px;border-top:1px solid var(--line);color:
 <div class="stats">
 <div class="stat"><b>{a['total_sz']}</b>seizures logged</div>
 <div class="stat"><b>{a['logged_days']}/{WINDOW_DAYS}</b>days with any log</div>
-<div class="stat"><b>{a['falls']}</b>falls logged</div>
+<div class="stat"><b>{a['falls']}</b>fall{'s' if a['falls'] != 1 else ''} logged</div>
 </div>
 <h2>Questions to ask</h2><ul class="qs">{qs}</ul>
 <h2>Medications now</h2><ul>{meds}</ul>
