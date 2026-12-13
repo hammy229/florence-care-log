@@ -19,7 +19,7 @@ uv sync
 uv run florence            # http://localhost:8000
 ```
 
-<sub>If `uv run florence` says `No module named florence` on macOS: the folder is synced and macOS marked the venv's `.pth` file hidden, which Python 3.13 skips. `chflags nohidden .venv/lib/python3.13/site-packages/*.pth` fixes it.</sub>
+<sub>If `uv run florence` says `No module named florence` on macOS, the folder is synced and macOS marked the venv's `.pth` file hidden, which Python 3.13 skips. `PYTHONPATH=src uv run python -m florence` always works.</sub>
 
 Optional: `echo "ANTHROPIC_API_KEY=sk-..." > .env` to turn on the Claude extractor. Without a key it runs fully offline on the rule extractor. Tap **Demo** under the text box to load 6 weeks of made-up history, move the clock, or run reminders.
 
