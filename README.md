@@ -4,16 +4,28 @@
 
 Interface: texting (●). Workflow: the one-pager for the doctor (●), going deep on its hard parts: corrections that keep history, a before/after against med changes that only says what the data supports, and reminders that fire once across restarts and daylight saving.
 
+**Live demo: https://13-185-36-7.sslip.io/** (made-up data; tap **Demo** at the bottom to load history or move the clock. Anyone with the link shares one thread, so reset it if someone else got there first.)
+
+<p>
+<img src="docs/screenshots/thread.png" width="24%" alt="Thread: Dana logs a seizure and asks for a one-pager">
+<img src="docs/screenshots/tapback.png" width="24%" alt="Tapback bar on a florence message">
+<img src="docs/screenshots/log.png" width="24%" alt="Log drawer with an edited entry and its old version">
+<img src="docs/screenshots/onepager.png" width="24%" alt="The one-pager for the neurologist">
+</p>
+
 ```bash
 git clone https://github.com/hammy229/florence-care-log && cd florence-care-log
 uv sync
 uv run florence            # http://localhost:8000
 ```
 
+<sub>If `uv run florence` says `No module named florence` on macOS: the folder is synced and macOS marked the venv's `.pth` file hidden, which Python 3.13 skips. `chflags nohidden .venv/lib/python3.13/site-packages/*.pth` fixes it.</sub>
+
 Optional: `echo "ANTHROPIC_API_KEY=sk-..." > .env` to turn on the Claude extractor. Without a key it runs fully offline on the rule extractor. Tap **Demo** under the text box to load 6 weeks of made-up history, move the clock, or run reminders.
 
 ```bash
-uv run pytest -q                                              # conversations, reminders, time parsing, scorer
+uv run pytest -q                                              # 39 tests: conversations, reminders, DST, security, scorer
+node tests/e2e/journey.mjs                                    # browser journeys (needs `npm i playwright` + server on :8011)
 uv run python evals/run_evals.py                              # 40-case extraction eval
 uv run python evals/run_evals.py --cases evals/heldout.jsonl  # 30 held-out cases nobody tuned on
 ```
@@ -220,7 +232,7 @@ Cases I know break it, and what I'd do about each:
 
 ## development process
 
-Research, spec, parallel build, evals, review. I read the brief and Florence's site, then wrote [docs/SPEC.md](docs/SPEC.md) first: the op format, the HTTP API, and the storage shape. Everything else was built against that contract in parallel, with Claude Code running several agents at once: one on the thread UI (styled with Florence's own design tokens, taken from florence.care's CSS), one writing the 40-case eval set from the spec alone, a second writing the 30 held-out cases without seeing any extractor code, and later reviewers for correctness, security, and browser QA (Playwright). I owned the time parser, extractor, grounding, versioned store, and scheduler, and hill-climbed the extractor against the eval set, saving each run to `evals/history/` so the table above is real. The held-out set was run once before any tuning, so it stays honest.
+Research, spec, parallel build, evals, review. I read the brief, studied Florence's site and Wave, and pulled their design tokens straight from the CSS. Then I wrote [docs/SPEC.md](docs/SPEC.md) before any code: the op format, the HTTP API, and the storage shape. With that contract fixed, I split the work and ran it in parallel with Claude Code agents. I built the core myself (the time parser, the extractor, the grounding check, the versioned store, the scheduler) while agents handled the thread UI to my spec, wrote a 40-case eval set from the spec alone, and wrote a separate 30-case held-out set without seeing my extractor. I hill-climbed the extractor against the eval set and saved every run to `evals/history/`, so the table above is real. I ran the held-out set once, before any tuning, so it stays honest. Last, I had reviewers attack it for correctness, security, and browser QA (Playwright), reproduced every bug they found, and fixed each one with a regression test.
 
 ## what i learned
 
