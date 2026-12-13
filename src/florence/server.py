@@ -176,7 +176,10 @@ def get_log():
         cur = h[0]
         if cur["status"] == "retracted" or cur["type"] == "question":
             continue
-        out.append({**cur, "history": h[1:]})
+        def clean(e):  # her original words as the quote; the correction is its own field
+            ev, _, corr = e["evidence"].partition(" | correction: ")
+            return {**e, "evidence": ev, "correction": corr.split(" | correction: ")[-1] or None}
+        out.append({**clean(cur), "history": [clean(x) for x in h[1:]]})
     out.sort(key=lambda e: e["when"]["start"] or "", reverse=True)
     meds = store.med_history()
     return {"entries": out, "meds": meds,

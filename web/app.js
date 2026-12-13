@@ -249,11 +249,23 @@
     for (var i = list.length - 1; i >= 0; i--) { if (list[i].mine) { lastMineIdx = i; break; } }
     var lastIdx = list.length - 1;
 
+    // First pass: where do timestamp headers go, and where does each run of same-sender bubbles start/end?
+    var stampAt = [], runStart = [];
+    var pt = null, pm = null;
+    list.forEach(function (item, idx) {
+      var t = parseTime(item.created_at);
+      stampAt[idx] = !pt || t - pt > GAP_MS || dayKey(t) !== dayKey(pt);
+      if (stampAt[idx]) pm = null;
+      pt = t;
+      runStart[idx] = item.kind === "system" || pm === null || pm !== item.mine;
+      pm = item.kind === "system" ? null : item.mine;
+    });
+
     var prevTime = null, prevMine = null;
     var seen = {};
     list.forEach(function (item, idx) {
       var t = parseTime(item.created_at);
-      if (!prevTime || t - prevTime > GAP_MS || dayKey(t) !== dayKey(prevTime)) {
+      if (stampAt[idx]) {
         frag.appendChild(el("div", { class: "stamp" }, [el("b", { text: dayLabel(t) }), " " + timeFmt.format(t)]));
         prevMine = null;
       }
@@ -270,7 +282,9 @@
         isNew: state.loaded && !renderedKeys[item.key],
         gap: prevMine !== null && prevMine !== item.mine,
         showStatus: idx === lastMineIdx,
-        showQuick: idx === lastIdx && !item.mine
+        showQuick: idx === lastIdx && !item.mine,
+        first: runStart[idx],
+        last: idx === lastIdx || runStart[idx + 1] || list[idx + 1].kind === "system"
       });
       frag.appendChild(node);
       prevMine = item.mine;
@@ -293,6 +307,8 @@
     if (opts.gap) cls += " gap";
     if (opts.isNew) cls += " new";
     if (item.reactions.length) cls += " has-reactions";
+    if (opts.first) cls += " grp-first";
+    if (opts.last) cls += " grp-last";
 
     var bubbleCls = "bubble " + (item.mine ? "from-me" : "from-florence");
     if (item.status === "sending") bubbleCls += " pending";
@@ -301,6 +317,9 @@
     var imgSrc = item.image || (item.meta && item.meta.image_url) || null;
     var hasText = item.body && String(item.body).trim().length > 0;
     if (imgSrc && !hasText) bubbleCls += " photo-only";
+    if (opts.last) bubbleCls += " tail";
+    var receipt = !item.mine && hasText && !imgSrc ? parseReceipt(String(item.body)) : null;
+    if (receipt) bubbleCls += " receipt";
 
     var t = parseTime(item.created_at);
     var bubbleChildren = [
@@ -312,7 +331,8 @@
     } else if (item.kind === "photo") {
       bubbleChildren.push(el("span", { class: "msg-text", text: "(photo)" }));
     }
-    if (hasText) bubbleChildren.push(el("span", { class: "msg-text", text: item.body }));
+    if (receipt) bubbleChildren.push(renderReceipt(receipt));
+    else if (hasText) bubbleChildren.push(el("span", { class: "msg-text", text: item.body }));
 
     if (item.reactions.length) {
       var uniq = [];
@@ -341,8 +361,12 @@
 
     if (!item.mine && item.meta && item.meta.link) {
       children.push(el("a", { class: "link-card", href: item.meta.link, target: "_blank", rel: "noopener" }, [
-        el("span", { class: "doc-icon", "aria-hidden": "true" }, [svgDoc()]),
-        el("span", null, ["Open Sam's one-pager", el("small", { text: "For the doctor, ready to print" })]),
+        el("span", { class: "link-thumb", "aria-hidden": "true" }, [el("i"), el("i"), el("i"), el("i"), el("i"), el("i")]),
+        el("span", { class: "link-copy" }, [
+          el("span", { class: "link-title", text: "Sam's one-pager" }),
+          el("span", { class: "link-sub", text: "Ready to print" })
+        ]),
+        el("span", { class: "link-arrow", "aria-hidden": "true" }, [svgArrow()]),
         el("span", { class: "sr-only", text: " (opens in a new tab)" })
       ]));
     }
@@ -358,7 +382,7 @@
     if (opts.showStatus) {
       if (item.status === "failed") {
         children.push(el("button", { type: "button", class: "status-line failed", "data-fkey": "retry",
-          onclick: function () { retryNow(item.outbox); } }, ["Not delivered – tap to retry"]));
+          onclick: function () { retryNow(item.outbox); } }, ["Not delivered. Tap to retry."]));
       } else {
         children.push(el("div", { class: "status-line", text: item.status === "sending" ? "Sending…" : "Delivered" }));
       }
@@ -382,6 +406,49 @@
       '<circle cx="9" cy="10.2" r="1.1" fill="currentColor"/><circle cx="15" cy="10.2" r="1.1" fill="currentColor"/>' +
       '<path d="M8.6 14.2c.9 1.3 2.1 2 3.4 2s2.5-.7 3.4-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>');
   }
+  function svgArrow() {
+    return svgIcon('<path d="M5 12h13M13 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>');
+  }
+  function svgCheck() {
+    var s = svgIcon('<path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>');
+    s.setAttribute("width", "14"); s.setAttribute("height", "14");
+    return s;
+  }
+
+  // "saved:\n• seizure, mon nov 23, at lunch, about 2 min\n\nif anything's wrong..." -> head, rows, rest.
+  // Only the bullet glyph is dropped (the row itself is the bullet); every word florence sent stays on screen.
+  function parseReceipt(body) {
+    var lines = body.split("\n");
+    var head = lines[0];
+    if (!/^(saved|removed|put it back):$/.test(head.trim())) return null;
+    var rows = [], i = 1;
+    while (i < lines.length && /^\u2022 /.test(lines[i])) { rows.push(lines[i].slice(2)); i++; }
+    if (!rows.length) return null;
+    var rest = lines.slice(i).join("\n").replace(/^\n+/, "");
+    return { head: head, rows: rows, rest: rest };
+  }
+
+  function chipFor(row) {
+    var first = row.split(",")[0].trim().toLowerCase();
+    if (first === "(photo attached)" || !first) return "";
+    first = first.replace(/^\d+\s+/, "").replace(/(ure|all|ose|ote|ion|eep|ood|ood|tom)s$/, "$1");
+    return first.length <= 14 ? first : first.split(" ")[0];
+  }
+
+  function renderReceipt(r) {
+    return el("span", { class: "msg-text" }, [
+      el("span", { class: "receipt-head" }, [svgCheck(), r.head]),
+      el("span", { class: "receipt-rows" }, r.rows.map(function (row) {
+        var chip = chipFor(row);
+        return el("span", { class: "receipt-row" }, [
+          chip ? el("span", { class: "chip", "aria-hidden": "true", text: chip }) : null,
+          el("span", { class: "row-text", text: row })
+        ]);
+      })),
+      r.rest ? el("span", { class: "receipt-note", text: r.rest }) : null
+    ]);
+  }
+
   function svgDoc() {
     return svgIcon('<path d="M7 3.5h7l4 4v13H7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
       '<path d="M14 3.5v4h4M9.5 12h6M9.5 15.5h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>');
@@ -773,6 +840,7 @@
     var det = fmtDetails(e.details);
     if (det) kids.push(el("p", { class: "entry-details", text: det }));
     if (e.evidence) kids.push(el("p", { class: "evidence" }, ["“" + e.evidence + "”"]));
+    if (e.correction) kids.push(el("p", { class: "evidence correction" }, ["Corrected: “" + e.correction + "”"]));
 
     if (history.length) {
       history.sort(function (a, b) { return (b.version || 0) - (a.version || 0); });
