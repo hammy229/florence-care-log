@@ -5,6 +5,7 @@ from florence import clock, db, scheduler, store
 
 
 def _med(times, eff="2026-10-30"):
+    clock.set_now(datetime.fromisoformat(f"{eff}T00:00:00-05:00"))  # she set it up before its first dose
     store.set_med({"name": "keppra", "dose_amount": 250, "dose_unit": "mg", "times_local": times,
                    "effective_from": eff, "evidence": "keppra 250 mg"}, [])
 
@@ -59,4 +60,22 @@ def test_unconfirmed_times_never_fire(fresh):
     store.set_med({"name": "keppra", "dose_amount": 250, "dose_unit": "mg", "times_text": ["morning"],
                    "effective_from": "2026-11-20", "evidence": "keppra in the morning"}, [])
     clock.set_now(datetime.fromisoformat("2026-11-24T09:00:00-06:00"))
+    assert scheduler.tick() == []
+
+
+def test_future_dose_change_keeps_tonights_reminder(fresh):
+    _med(["08:00", "20:00"], eff="2026-11-20")
+    clock.set_now(datetime.fromisoformat("2026-11-24T12:00:00-06:00"))
+    store.set_med({"name": "keppra", "dose_amount": 500, "dose_unit": "mg", "times_local": ["08:00", "20:00"],
+                   "effective_from": "2026-11-25", "evidence": "starting tomorrow keppra is 500 mg"}, [])
+    clock.set_now(datetime.fromisoformat("2026-11-24T20:01:00-06:00"))
+    sent = scheduler.tick()
+    assert sent == ["%s|2026-11-24|20:00" % store.active_meds()[0]["med_id"]]
+    assert "250" in outs()[-1]["body"]  # tonight is still the old dose
+
+
+def test_no_reminder_for_a_dose_before_she_told_us(fresh):
+    clock.set_now(datetime.fromisoformat("2026-11-24T08:30:00-06:00"))
+    store.set_med({"name": "keppra", "dose_amount": 250, "dose_unit": "mg", "times_local": ["08:00"],
+                   "effective_from": "2026-11-24", "evidence": "keppra 250 mg at 8am"}, [])
     assert scheduler.tick() == []

@@ -117,3 +117,53 @@ def test_thread_does_not_inline_photos(client):
     m = [x for x in client.get("/api/thread").json()["messages"] if x["id"] == mid][0]
     assert m["meta"]["image_url"] == f"/api/media/{mid}"
     assert client.get(m["meta"]["image_url"]).content.startswith(b"\x89PNG")
+
+
+def test_long_message_after_reminder_is_not_a_yes(client):
+    from datetime import datetime
+    from florence import clock, scheduler
+    clock.set_now(datetime.fromisoformat("2026-11-23T07:00:00-06:00"))
+    store.set_med({"name": "keppra", "dose_amount": 250, "dose_unit": "mg", "times_local": ["20:00"],
+                   "effective_from": "2026-11-23", "evidence": "keppra 250 mg at 8pm"}, [])
+    clock.set_now(datetime.fromisoformat("2026-11-23T20:01:00-06:00"))
+    scheduler.tick()
+    send(client, "right after dinner he had a seizure, about 2 minutes")
+    assert store.active_entries(types=("seizure",))
+    from florence.db import conn
+    assert conn().execute("SELECT status FROM dose_slots").fetchone()["status"] == "pending"
+    send(client, "gave it")
+    assert conn().execute("SELECT status FROM dose_slots").fetchone()["status"] == "taken"
+
+
+def test_didnt_sleep_well_is_bad(client):
+    send(client, "he didn't sleep well")
+    assert store.active_entries(types=("sleep",))[0]["details"]["quality"] == "bad"
+
+
+def test_only_two_crackers_does_not_edit_seizure(client):
+    send(client, "seizure at lunch, about 2 minutes")
+    send(client, "he's not eating much, only 2 crackers")
+    assert "count" not in store.active_entries(types=("seizure",))[0]["details"]
+
+
+def test_undo_does_not_resurrect_old_removal(client):
+    send(client, "he had a seizure at lunch")
+    send(client, "ignore that")
+    send(client, "he slept badly last night")
+    send(client, "undo")
+    assert store.active_entries(types=("seizure",)) == []
+
+
+def test_reminder_does_not_eat_open_question(client):
+    from datetime import datetime
+    from florence import clock, scheduler
+    clock.set_now(datetime.fromisoformat("2026-11-23T07:00:00-06:00"))
+    store.set_med({"name": "keppra", "dose_amount": 250, "dose_unit": "mg", "times_local": ["20:00"],
+                   "effective_from": "2026-11-23", "evidence": "keppra 250 mg at 8pm"}, [])
+    clock.set_now(datetime.fromisoformat("2026-11-23T19:59:00-06:00"))
+    send(client, "melatonin 3 mg")
+    clock.set_now(datetime.fromisoformat("2026-11-23T20:01:00-06:00"))
+    scheduler.tick()
+    send(client, "9pm")
+    mel = [m for m in store.active_meds() if m["name"] == "melatonin"][0]
+    assert mel["times_local"] == ["21:00"]
