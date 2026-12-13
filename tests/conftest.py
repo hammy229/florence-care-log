@@ -1,6 +1,7 @@
 import os
 
 os.environ["FLORENCE_BACKGROUND"] = "0"
+os.environ["FLORENCE_MULTI"] = "0"  # tests share one in-memory family unless a test turns this on
 os.environ.pop("ANTHROPIC_API_KEY", None)
 
 from datetime import datetime  # noqa: E402
